@@ -24,7 +24,21 @@ jobs:
           sudo apt-get install -y -qq osmium-tool
       - name: Obtain Nepal OSM extract and select Pokhara
         run: |
-          curl -fL --retry 2 --connect-timeout 20 --max-time 1200             -o nepal.osm.pbf https://download.geofabrik.de/asia/nepal-latest.osm.pbf
+          ok=0
+          for mirror in download-ext2.geofabrik.de download-ext1.geofabrik.de download.geofabrik.de; do
+            echo "Testing $mirror"
+            if curl -fL --connect-timeout 12 --max-time 240 -o nepal.osm.pbf "https://$mirror/asia/nepal-latest.osm.pbf"; then
+              echo "Downloaded from $mirror"
+              ok=1
+              break
+            fi
+          done
+          if [ "$ok" != 1 ]; then
+            echo "Geofabrik mirrors unavailable. Switching to quarter-only OSM API export."
+            curl -fL --connect-timeout 15 --max-time 120 -o Lab3/pokhara_quarter.osm               'https://api.openstreetmap.org/api/0.6/map?bbox=83.9729,28.2106,83.9779,28.2151'
+            echo "Quarter OSM XML downloaded."
+            exit 0
+          fi
           python - <<'PY'
           import osmnx as ox
           city = ox.geocode_to_gdf('R6104486', by_osmid=True)
@@ -47,6 +61,7 @@ jobs:
           PY
           gzip -9 -c pokhara.osm > pokhara.osm.gz
       - name: Analyze Pokhara and render graph 3
+        if: ${{ hashFiles('pokhara.osm') != '' }}
         run: |
           python region_osm.py "Pokhara, Nepal" --relation 6104486 --cell 500 --out pokhara --osm pokhara.osm
           python - <<'PY'
