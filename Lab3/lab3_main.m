@@ -367,8 +367,14 @@ lat0 = 28.212840;
 lon0 = 83.975398;
 isd = res.ISD(2);
 hBS = C(2).hBS;
-xy = hex_sites(isd,1);
-[gx,gy] = meshgrid(-1.2*isd:30:1.2*isd);
+xy = hex_sites(isd,4);
+areaSide = 2000;                           % район 4 км^2 по методичке
+mapStep = 30;                             % шаг 20-50 м
+nMap = ceil(areaSide/mapStep);
+gridM = linspace(-areaSide/2,areaSide/2,nMap+1);
+[gx,gy] = meshgrid(gridM);
+fprintf('Площадь района %.2f км^2, шаг точек %.1f м, сайтов %d\n', ...
+    (areaSide/1000)^2,gridM(2)-gridM(1),size(xy,1));
 tilt = atand((hBS-1.5)/(0.7*isd/sqrt(3)));
 rx = -inf(numel(gx),3*size(xy,1));
 j = 0;
@@ -405,6 +411,7 @@ geoscatter(map6,lat0+xy(:,2)/111320, ...
     lon0+xy(:,1)/(111320*cosd(lat0)),40,'k','^','filled');
 clim(map6,[-5 25]);
 colorbar(map6);
+map6.Toolbar.Visible = 'off';
 title(map6,'SINR DL, дБ');
 drawnow;
 exportgraphics(fig6,fullfile(plotDir,'grafik_6.png'),'Resolution',300);
@@ -462,6 +469,7 @@ lons = lon0+xy(:,1)/(111320*cosd(lat0));
 geoscatter(ax7,lats,lons,40,'k','^','filled');
 clim(ax7,[-5 25]);
 colorbar(ax7);
+ax7.Toolbar.Visible = 'off';
 title(ax7,'SINR DL, close-in, дБ');
 drawnow;
 exportgraphics(fig7,fullfile(plotDir,'grafik_7.png'),'Resolution',300);
@@ -473,11 +481,11 @@ fprintf('График 7: %d сайтов, %d точек; медиана SINR %.2
 fprintf('Разница UMa NLOS и close-in: макс. |P_rx| %.6g дБ, макс. |SINR| %.6g дБ\n', ...
     max(abs(rx(:)-rxCI(:))), max(abs(sinrMap(:)-sinrMapCI(:))));
 
-% Проверка MATLAB-объекта close-in и показ семи сайтов в Site Viewer.
-% Карты 6 и 7 содержат 21 сектор по TR 36.814; txsite ниже нужен
+% Проверка MATLAB-объекта close-in и показ сайтов в Site Viewer.
+% Карты 6 и 7 содержат три сектора на сайт по TR 36.814; txsite ниже нужен
 % только для вычисления потерь. Без направленных антенн sinr(txs)
 % не эквивалентен нашей секторной модели.
-if exist('txsite','file') == 2 && exist('siteviewer','file') == 2
+if ~isempty(which('txsite')) && ~isempty(which('siteviewer'))
     try
         txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
             'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9, ...
@@ -501,7 +509,7 @@ end
 % Геоданные MathWorks GMTED2010 требуют подключения к интернету.
 % Диапазон расстояний модели 1-2000 км; для данного квартала она
 % используется только как качественная проверка влияния рельефа.
-if exist('txsite','file') == 2 && exist('pathloss','file') == 2
+if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
     try
         if ~exist('txs','var')
             txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
@@ -560,7 +568,7 @@ end
 % Экспортируйте квартал около Zero KM из OpenStreetMap в файл
 % Lab3/pokhara_quarter.osm. Без файла результаты не подменяются оценкой.
 osmFile = fullfile(plotDir,'pokhara_quarter.osm');
-if exist(osmFile,'file') == 2 && exist('txsite','file') == 2
+if exist(osmFile,'file') == 2 && ~isempty(which('txsite'))
     try
         rtViewer = siteviewer('Basemap','openstreetmap', ...
             'Buildings',osmFile,'Terrain','none');
