@@ -116,6 +116,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('place', nargs='?', help='название города для Nominatim, например "Казань, Россия"')
     ap.add_argument('--cell', type=float, default=500, help='размер квадрата сетки, м')
+    ap.add_argument('--relation', type=int, default=None, help='OSM relation ID административной границы, например 6104486 для Покхары')
     ap.add_argument('--out', default=None, help='префикс выходных файлов')
     ap.add_argument('--overpass', default=None, help='адрес зеркала Overpass API')
     ap.add_argument('--osm', default=None, help='файл выгрузки OSM (.osm/.osm.bz2) вместо запросов к Overpass')
@@ -134,11 +135,14 @@ def main():
     ox.settings.requests_timeout = 600
     out = a.out or a.place.split(',')[0].strip().lower().replace(' ', '_')
 
-    city = ox.geocode_to_gdf(a.place)
+    city = (ox.geocode_to_gdf(f'R{a.relation}', by_osmid=True) if a.relation
+            else ox.geocode_to_gdf(a.place))
     crs = city.estimate_utm_crs()
     city_m = city.to_crs(crs)
     poly = city_m.geometry.iloc[0]
     print(f'Граница: {city.iloc[0]["display_name"]}\nПлощадь по границе OSM: {poly.area / 1e6:.1f} км²', flush=True)
+    if poly.area / 1e6 < 50:
+        raise SystemExit('Найдена слишком малая территория: ожидается административная граница города, а не отдельное здание. Укажите --relation.')
     if poly.area / 1e6 > a.max_area:
         raise SystemExit(f'Найденная граница ({poly.area / 1e6:.0f} км²) похожа на область или регион, а не на город.\n'
                          f'Уточните запрос, например "городской округ Кострома" или "Казань, Татарстан, Россия",\n'
