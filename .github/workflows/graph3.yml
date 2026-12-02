@@ -22,21 +22,30 @@ jobs:
           python -m pip install osmnx folium matplotlib
           sudo apt-get update -qq
           sudo apt-get install -y -qq osmium-tool
+      - name: Export quarter near Zero KM through OpenStreetMap API
+        run: |
+          curl -fL --connect-timeout 12 --max-time 45 -A 'IT-Lab3-Pokhara/1.0'             -o Lab3/pokhara_quarter.osm             'https://api.openstreetmap.org/api/0.6/map?bbox=83.9729,28.2106,83.9779,28.2151'
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          path = 'Lab3/pokhara_quarter.osm'
+          n = sum(any(t.attrib.get('k') == 'building' for t in w.findall('tag'))
+                  for _, w in ET.iterparse(path, events=['end']) if w.tag == 'way')
+          print('Quarter buildings from OSM API:', n)
+          assert n > 0
+          PY
       - name: Obtain Nepal OSM extract and select Pokhara
         run: |
           ok=0
           for mirror in download-ext2.geofabrik.de download-ext1.geofabrik.de download.geofabrik.de; do
             echo "Testing $mirror"
-            if curl -fL --connect-timeout 12 --max-time 240 -o nepal.osm.pbf "https://$mirror/asia/nepal-latest.osm.pbf"; then
+            if curl -fL --connect-timeout 12 --max-time 45 -o nepal.osm.pbf "https://$mirror/asia/nepal-latest.osm.pbf"; then
               echo "Downloaded from $mirror"
               ok=1
               break
             fi
           done
           if [ "$ok" != 1 ]; then
-            echo "Geofabrik mirrors unavailable. Switching to quarter-only OSM API export."
-            curl -fL --connect-timeout 15 --max-time 120 -o Lab3/pokhara_quarter.osm               'https://api.openstreetmap.org/api/0.6/map?bbox=83.9729,28.2106,83.9779,28.2151'
-            echo "Quarter OSM XML downloaded."
+            echo "Geofabrik mirrors unavailable; quarter OSM already exported."
             exit 0
           fi
           python - <<'PY'
