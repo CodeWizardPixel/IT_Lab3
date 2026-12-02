@@ -361,63 +361,124 @@ fprintf('Итог A/B/C (2026): %s, прогноз 2031: %s\n', ...
         mat2str(sum(Ntotal,2)'),mat2str(sum(Ntotal5,2)'));
 fprintf('Значения A/B: оценки по опорной SE LTE 2x2; нужны результаты ролей A и B.\n');
 
-%% 7.1 Карта по своей модели на подложке (базовый MATLAB)
-lat0 = []; lon0 = [];                        % центр своего района
-if ~isempty(lat0) && ~isempty(lon0)
-isd = res.ISD(2); hBS = C(2).hBS;
-xy = hex_sites(isd, 1);
-[gx, gy] = meshgrid(-1.2*isd:30:1.2*isd);
-tilt = atand((hBS - 1.5)/(0.7*isd/sqrt(3)));
-rx = -inf(numel(gx), 3*size(xy, 1)); j = 0;
-pRB = L.pBS - 10*log10(L.nRB);
-for s = 1:size(xy, 1)
-    d = hypot(gx(:) - xy(s, 1), gy(:) - xy(s, 2));
-    az = atan2d(gy(:) - xy(s, 2), gx(:) - xy(s, 1));
-    th = atand((hBS - 1.5)./max(d, 10));
-    for a = [30 150 270]
-        j = j + 1;
-        rx(:, j) = pRB + sector_gain(mod(az - a + 180, 360) - 180, th, tilt, p.gInt) - pl_uma(d, L.fDL, hBS, 1.5);
+%% 7.1 Карта SINR DL по собственной модели (график 6)
+% Покхара, центральный городской участок у Zero KM. Не координаты реальной БС.
+lat0 = 28.212840;
+lon0 = 83.975398;
+isd = res.ISD(2);
+hBS = C(2).hBS;
+xy = hex_sites(isd,1);
+[gx,gy] = meshgrid(-1.2*isd:30:1.2*isd);
+tilt = atand((hBS-1.5)/(0.7*isd/sqrt(3)));
+rx = -inf(numel(gx),3*size(xy,1));
+j = 0;
+pRB = L.pBS-10*log10(L.nRB);
+for site = 1:size(xy,1)
+    d = hypot(gx(:)-xy(site,1),gy(:)-xy(site,2));
+    az = atan2d(gy(:)-xy(site,2),gx(:)-xy(site,1));
+    th = atand((hBS-1.5)./max(d,10));
+    for azSector = [30 150 270]
+        j = j+1;
+        rx(:,j) = pRB+sector_gain(mod(az-azSector+180,360)-180, ...
+            th,tilt,p.gInt)-pl_uma(d,L.fDL,hBS,1.5);
     end
 end
-[best, ~] = max(rx, [], 2);
-noise = 10^((-174 + L.nfUE + 10*log10(12*L.scs*1e3))/10);
-sinrMap = best + p.bf - 10*log10(V.etaDL*(sum(10.^(rx/10), 2) - 10.^(best/10)) + noise);
-lat = lat0 + gy(:)/111320; lon = lon0 + gx(:)./(111320*cosd(lat0));
-fig6 = figure('Name', 'График 6', 'Visible', 'on'); gx_ = geoaxes; geobasemap(gx_, 'streets');
-geoscatter(gx_, lat, lon, 8, sinrMap, 'filled', 'MarkerFaceAlpha', 0.5); hold(gx_, 'on');
-geoscatter(gx_, lat0 + xy(:, 2)/111320, lon0 + xy(:, 1)/(111320*cosd(lat0)), 40, 'k', '^', 'filled');
-colormap(gx_, turbo); clim([-5 25]); colorbar; title('SINR DL, дБ (без затенения)');
-fprintf('Доля точек с SINR выше требуемого: %.1f %%\n', 100*mean(sinrMap >= dl.sinr));
-drawnow;
-exportgraphics(fig6, fullfile(plotDir, 'grafik_6.png'), 'Resolution', 300);
-else
-    fprintf('Пункт 7.1 пропущен: не заданы координаты центра района.\n');
-end
+[best,~] = max(rx,[],2);
+rxMw = 10.^(rx/10);
+signalMw = 10.^(best/10);
+interferenceMw = V.etaDL*(sum(rxMw,2)-signalMw);
+noiseMw = 10^((-174+L.nfUE+10*log10(12*L.scs*1e3))/10);
+sinrMap = best+p.bf-10*log10(max(interferenceMw,0)+noiseMw);
+lat = lat0+gy(:)/111320;
+lon = lon0+gx(:)./(111320*cosd(lat0));
 
-%% 7.2 Карта в siteviewer (Communications/Antenna Toolbox, Phased Array System Toolbox)
-% Секторная диаграмма TR 36.814 как phased.CustomAntennaElement (как в примере
-% "SINR Map for a 5G Urban Macro-Cell Test Environment").
-if ~isempty(lat0) && ~isempty(lon0)
-azv = -180:180; elv = -90:90;
-[AZ, EL] = meshgrid(azv, elv);
-pat = sector_gain(AZ, -EL, tilt, 0);         % дБ относительно максимума; угол места вверх положителен
-ant = phased.CustomAntennaElement('AzimuthAngles', azv, 'ElevationAngles', elv, 'MagnitudePattern', pat);
-lats = lat0 + xy(:, 2)/111320; lons = lon0 + xy(:, 1)/(111320*cosd(lat0));
-latv = repelem(lats, 3); lonv = repelem(lons, 3);
-angv = repmat([30; 150; 270], numel(lats), 1);
-txs = txsite('Latitude', latv, 'Longitude', lonv, 'AntennaHeight', hBS, 'Antenna', ant, ...
-             'AntennaAngle', angv, 'TransmitterFrequency', L.fDL*1e9, ...
-             'TransmitterPower', 10^((L.pBS - 30)/10));      % мощность в ваттах
-% Модель close-in (логнормальная модель PL(d0) + 10*alpha*lg(d/d0)), эквивалентная UMa NLOS:
-alpha = []; d0 = [];  % TODO: подберите и выведите параметры, при которых close-in = UMa NLOS
-pm = propagationModel('close-in', 'ReferenceDistance', d0, 'PathLossExponent', alpha, 'Sigma', 0);
-viewer = siteviewer('Basemap', 'openstreetmap');
-show(txs);
-sinr(txs, pm, 'ReceiverNoisePower', -174 + L.nfUE + 10*log10(L.nRB*12*L.scs*1e3), ...
-     'ReceiverGain', 10*log10(L.nUErx/2), 'MaxRange', 1.5*isd, 'Resolution', 20);
-% Для рельефа: pmLR = propagationModel('longley-rice'); coverage(txs, pmLR, ...)
+fig6 = figure('Name','График 6','Visible','on');
+map6 = geoaxes(fig6);
+try
+    geobasemap(map6,'streets');
+catch
+    geobasemap(map6,'none');
+end
+geoscatter(map6,lat,lon,8,sinrMap,'filled','MarkerFaceAlpha',0.55);
+hold(map6,'on');
+geoscatter(map6,lat0+xy(:,2)/111320, ...
+    lon0+xy(:,1)/(111320*cosd(lat0)),40,'k','^','filled');
+clim(map6,[-5 25]);
+colorbar(map6);
+title(map6,'SINR DL, дБ');
+drawnow;
+exportgraphics(fig6,fullfile(plotDir,'grafik_6.png'),'Resolution',300);
+fprintf('График 6: %d сайтов, %d точек; SINR медиана %.2f дБ; выше порога %.1f %%\n', ...
+    size(xy,1),numel(sinrMap),median(sinrMap),100*mean(sinrMap>=dl.sinr));
+
+%% 7.2 Карта в siteviewer с моделью close-in (график 7)
+if exist('txsite','file') ~= 2 || ...
+        exist('phased.CustomAntennaElement','class') ~= 8 || ...
+        exist('propagationModel','file') ~= 2
+    fprintf('Пункт 7.2 пропущен: нужны Communications и Phased Array System Toolbox.\n');
 else
-    fprintf('Пункт 7.2 пропущен: не заданы координаты центра района.\n');
+    % Двухточечное приближение UMa NLOS, 100 и 1000 м, для геометрии участка.
+    d1 = 100;
+    d2 = 1000;
+    hUE = 1.5;
+    d3d1 = hypot(d1,hBS-hUE);
+    d3d2 = hypot(d2,hBS-hUE);
+    pl1 = pl_uma(d1,L.fDL,hBS,hUE);
+    pl2 = pl_uma(d2,L.fDL,hBS,hUE);
+    alpha = (pl2-pl1)/(10*log10(d3d2/d3d1));
+    fspl1m = 20*log10(4*pi*L.fDL*1e9/3e8);
+    d0 = 10^((pl1-fspl1m-10*alpha*log10(d3d1))/(20-10*alpha));
+    fprintf('Модель close-in: alpha = %.4f, d0 = %.2f м\n',alpha,d0);
+    pm = propagationModel('close-in', ...
+        'ReferenceDistance',d0,'PathLossExponent',alpha,'Sigma',0);
+
+    azv = -180:180;
+    elv = -90:90;
+    [AZ,EL] = meshgrid(azv,elv);
+    pat = sector_gain(AZ,-EL,tilt,bs_gain(L.nElem));
+    ant = phased.CustomAntennaElement('AzimuthAngles',azv, ...
+        'ElevationAngles',elv,'MagnitudePattern',pat);
+    lats = lat0+xy(:,2)/111320;
+    lons = lon0+xy(:,1)/(111320*cosd(lat0));
+    latv = repelem(lats,3);
+    lonv = repelem(lons,3);
+    angv = repmat([30;150;270],numel(lats),1);
+    txs = txsite('Latitude',latv,'Longitude',lonv,'AntennaHeight',hBS, ...
+        'Antenna',ant,'AntennaAngle',angv, ...
+        'TransmitterFrequency',L.fDL*1e9, ...
+        'TransmitterPower',10^((L.pBS-30)/10));
+    noiseWide = -174+L.nfUE+10*log10(L.nRB*12*L.scs*1e3);
+    gainUE = 10*log10(L.nUErx/2)-L.lossUE;
+
+    % Запись PNG без зависимости от возможности сделать снимок Site Viewer.
+    pd = sinr(txs,pm,'ReceiverNoisePower',noiseWide, ...
+        'ReceiverGain',gainUE,'MaxRange',1.5*isd,'Resolution',60);
+    fig7 = figure('Name','График 7','Visible','on');
+    ax7 = geoaxes(fig7);
+    try
+        geobasemap(ax7,'streets');
+    catch
+        geobasemap(ax7,'none');
+    end
+    geoscatter(ax7,pd.Data.Latitude,pd.Data.Longitude, ...
+        12,pd.Data.SINR,'filled');
+    hold(ax7,'on');
+    geoscatter(ax7,latv,lonv,20,'k','^','filled');
+    clim(ax7,[-5 25]);
+    colorbar(ax7);
+    title(ax7,'SINR DL, close-in, дБ');
+    drawnow;
+    exportgraphics(fig7,fullfile(plotDir,'grafik_7.png'),'Resolution',300);
+
+    % Интерактивная карта Site Viewer.
+    try
+        viewer = siteviewer('Basemap','openstreetmap');
+        show(txs,'Map',viewer);
+        sinr(txs,pm,'Map',viewer,'ReceiverNoisePower',noiseWide, ...
+            'ReceiverGain',gainUE,'MaxRange',1.5*isd,'Resolution',60);
+    catch ME
+        fprintf('Site Viewer недоступен: %s\n',ME.message);
+    end
 end
 
 %% вспомогательные функции
