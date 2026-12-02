@@ -233,9 +233,29 @@ else
 end
 
 %% 6. Модель трафика и емкость сети
-% Население и площади классов: табл. 17 отчета по Покхаре.
-areaKm2 = [1.50 0 94.88 367.67];
-population = [19923 0 391676 101905];
+% Площади и население по сетке region_osm.py, табл. 17 методички.
+gridFile = fullfile(plotDir,'..','pokhara_grid.csv');
+if ~isfile(gridFile)
+    error('Не найден pokhara_grid.csv в корне репозитория. Сначала выполните region_osm.py.');
+end
+gridTable = readtable(gridFile);
+assert(all(ismember({'area_km2','far','bcr','floors','cls'}, ...
+    gridTable.Properties.VariableNames)),'Неверные столбцы pokhara_grid.csv.');
+assert(all(ismember(gridTable.cls,1:4)) && all(isfinite(gridTable.far)) && ...
+    all(gridTable.area_km2 > 0),'Некорректные данные сетки OSM.');
+areaKm2 = accumarray(gridTable.cls,gridTable.area_km2,[4 1],@sum,0)';
+floorAreaKm2 = accumarray(gridTable.cls, ...
+    gridTable.area_km2.*gridTable.far,[4 1],@sum,0)';
+assert(abs(sum(areaKm2)-464.05) < 0.1,'Не совпадает площадь границы Покхары.');
+assert(sum(floorAreaKm2)>0,'Не найдена застройка для оценки населения.');
+populationTotal = 513504;
+population = round(populationTotal*floorAreaKm2/sum(floorAreaKm2));
+[~,imax] = max(floorAreaKm2);
+population(imax) = population(imax) + populationTotal - sum(population);
+fprintf('OSM: %d квадратов, площадь %.2f км^2, классы %s км^2\n', ...
+    height(gridTable),sum(areaKm2),mat2str(round(areaKm2*100)/100));
+fprintf('Население по площади этажей: %s, всего %d\n', ...
+    mat2str(population),sum(population));
 
 % NTA, сентябрь 2026: 4G Ncell / 4G страны / население страны.
 nNcell4G = 12143991;
