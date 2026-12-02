@@ -104,20 +104,76 @@ else
 end
 
 %% 5. Системное моделирование (класс «городская»)
-p = struct('isd', res.ISD(2), 'fc', L.fDL, 'pBS', L.pBS, 'gInt', 8 + 10*log10(L.nElem/L.nTx), ...
-           'bf', 10*log10(L.nTx/2), 'nRB', L.nRB, 'scs', L.scs, 'nfUE', L.nfUE, 'hBS', C(2).hBS, ...
-           'indoor', 0.8, 'pHL', V.pHL(2), 'sf', 6, 'load', V.etaDL, 'layers', nLayers, ...
+p = struct('isd', res.ISD(2), 'fc', L.fDL, 'pBS', L.pBS, ...
+           'gInt', 8 + 10*log10(L.nElem/L.nTx), ...
+           'bf', 10*log10(L.nTx/2), 'nRB', L.nRB, ...
+           'scs', L.scs, 'nfUE', L.nfUE, 'hBS', C(2).hBS, ...
+           'indoor', 0.8, 'pHL', V.pHL(2), 'sf', C(2).sf, ...
+           'load', V.etaDL, 'layers', nLayers, ...
            'thrMax', L.thrMaxDL, 'nUE', 4000, 'seed', 1);
+
 [sinr, se, c] = sim_dl(p);
-p.load = 1; [sinrF, seF, cF] = sim_dl(p);
-fprintf('SINR медиана %.1f дБ; SE средняя %.2f (полная нагрузка %.2f), 5%% %.2f бит/с/Гц\n', ...
-        median(sinr(c)), mean(se(c)), mean(seF(cF)), quantile5(se(c)));
+p.load = 1;
+[sinrF, seF, cF] = sim_dl(p);
+assert(isequal(c,cF), 'Сравниваемые реализации не совпадают.');
+
+medianSINR = median(sinr(c));
+medianSINRFull = median(sinrF(cF));
+meanSE = mean(se(c));
+meanSEFull = mean(seF(cF));
+p5SE = quantile5(se(c));
+p5SEFull = quantile5(seF(cF));
+
+belowSINR = 100*mean(sinr(c) < dl.sinr);
+belowSINRFull = 100*mean(sinrF(cF) < dl.sinr);
+marginSim = median(sinr(c) - sinrF(c));
+marginAnalytic = -10*log10(1 - V.etaDL);
+
+fprintf('\n5. Системное моделирование, %d абонентов\n', p.nUE);
+fprintf('Нагрузка %.0f%%: медиана SINR %.2f дБ; средняя SE %.2f; 5%%-SE %.2f\n', ...
+        100*V.etaDL, medianSINR, meanSE, p5SE);
+fprintf('Полная нагрузка: медиана SINR %.2f дБ; средняя SE %.2f; 5%%-SE %.2f\n', ...
+        medianSINRFull, meanSEFull, p5SEFull);
+fprintf('SINR < %.2f дБ: %.2f%% (нагрузка варианта), %.2f%% (полная)\n', ...
+        dl.sinr, belowSINR, belowSINRFull);
+fprintf('Ожидаемая доля на краю соты: %.1f%% (не то же, что все абоненты)\n', ...
+        100*(1-V.pEdge));
+fprintf('Запас на помехи: модель %.2f дБ, формула (7) %.2f дБ\n', ...
+        marginSim, marginAnalytic);
+
 figure('Name', 'График 5');
-subplot(1, 2, 1); cdfplot_(sinr(c)); xlabel('SINR, дБ');
-subplot(1, 2, 2); cdfplot_(se(c)); hold on; cdfplot_(seF(cF)); xlabel('SE, бит/с/Гц');
-legend('нагрузка варианта', 'полная нагрузка');
-capCell = mean(se(c))*L.nRB*12*L.scs*1e3*fdl*(1 - overhead(L.tech, 'DL'))/1e6;
-fprintf('Пропускная способность соты DL %.0f Мбит/с, сайта %.0f Мбит/с\n', capCell, 3*capCell);
+subplot(1,2,1);
+cdfplot_(sinr(c)); hold on;
+cdfplot_(sinrF(cF));
+xlabel('SINR, дБ');
+legend('Нагрузка варианта', 'Полная нагрузка', 'Location', 'best');
+
+subplot(1,2,2);
+cdfplot_(se(c)); hold on;
+cdfplot_(seF(cF));
+xlabel('SE, бит/с/Гц');
+legend('Нагрузка варианта', 'Полная нагрузка', 'Location', 'best');
+exportgraphics(gcf, 'grafik_5.png', 'Resolution', 300);
+
+% Таблица 10 методички: NR 32T MU-MIMO (DL 11-13), IMT-2020 (DL 7.8).
+% Для UL используем консервативный ориентир LTE 1x4 (1.103 бит/с/Гц).
+% Это сравнение, а не измеренная скорость 5G NR UL.
+% SU-MIMO учтено в sim_dl, MU-MIMO не моделируется: K_MU = 1.
+K_MU = 1;
+seULRef = 1.103;
+w = L.nRB*12*L.scs*1e3;
+capCell = meanSE*w*fdl*(1-overhead(L.tech,'DL'))*K_MU/1e6;
+capCellFull = meanSEFull*w*fdl*(1-overhead(L.tech,'DL'))*K_MU/1e6;
+capCellUL = seULRef*w*ful*(1-overhead(L.tech,'UL'))/1e6;
+
+fprintf('Сравнение: SE DL при полной нагрузке %.2f; NR 32T 11-13 бит/с/Гц\n', ...
+        meanSEFull);
+fprintf('Пропускная способность соты DL: %.1f (полная %.1f) Мбит/с\n', ...
+        capCell, capCellFull);
+fprintf('Пропускная способность сайта DL: %.1f (полная %.1f) Мбит/с\n', ...
+        3*capCell, 3*capCellFull);
+fprintf('Оценка UL по таблице 10 (SE %.3f): сота %.1f, сайт %.1f Мбит/с\n', ...
+        seULRef, capCellUL, 3*capCellUL);
 
 %% 5.5 Только роль B: LTE FDD и TDD в диапазоне 2600 МГц (методичка п. 5.5)
 S   = [];                         % площади классов, км^2 (табл. «Площади классов местности»)
