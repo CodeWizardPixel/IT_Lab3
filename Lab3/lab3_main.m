@@ -430,7 +430,7 @@ else
     d0 = 10^((pl1-fspl1m-10*alpha*log10(d3d1))/(20-10*alpha));
     fprintf('Модель close-in: alpha = %.4f, d0 = %.2f м\n',alpha,d0);
     pm = propagationModel('close-in', ...
-        'ReferenceDistance',d0,'PathLossExponent',alpha,'Sigma',0);
+        'ReferenceDistance',d0,'PathLossExponent',alpha,'Sigma',0.001);
 
     azv = -180:180;
     elv = -90:90;
