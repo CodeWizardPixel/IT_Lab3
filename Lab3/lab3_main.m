@@ -392,13 +392,15 @@ lon0 = 83.975398;
 isd = res.ISD(2);
 hBS = C(2).hBS;
 xy = hex_sites(isd,4);
-areaSide = 2000;                           % район 4 км^2 по методичке
 mapStep = 30;                             % шаг 20-50 м
-nMap = ceil(areaSide/mapStep);
-gridM = linspace(-areaSide/2,areaSide/2,nMap+1);
-[gx,gy] = meshgrid(gridM);
-fprintf('Площадь района %.2f км^2, шаг точек %.1f м, сайтов %d\n', ...
-    (areaSide/1000)^2,gridM(2)-gridM(1),size(xy,1));
+mapMargin = res.R(2);                     % радиус городской соты за крайними сайтами
+xBounds = [min(xy(:,1))-mapMargin, max(xy(:,1))+mapMargin];
+yBounds = [min(xy(:,2))-mapMargin, max(xy(:,2))+mapMargin];
+xMap = linspace(xBounds(1),xBounds(2),ceil(diff(xBounds)/mapStep)+1);
+yMap = linspace(yBounds(1),yBounds(2),ceil(diff(yBounds)/mapStep)+1);
+[gx,gy] = meshgrid(xMap,yMap);
+fprintf('Площадь района %.2f км^2, шаг X %.1f м, Y %.1f м, сайтов %d\n', ...
+    diff(xBounds)*diff(yBounds)/1e6,xMap(2)-xMap(1),yMap(2)-yMap(1),size(xy,1));
 tilt = atand((hBS-1.5)/(0.7*isd/sqrt(3)));
 rx = -inf(numel(gx),3*size(xy,1));
 j = 0;
