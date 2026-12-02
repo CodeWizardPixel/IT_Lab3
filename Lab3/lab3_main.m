@@ -56,6 +56,7 @@ for n = 1:L.nRB, b = link_budget(L, 'UL', V.rUL, n, imUL); s(n) = b.sinr; end
 yyaxis right; plot(1:L.nRB, s); ylabel('Требуемое SINR, дБ');
 xlabel('N_{RB}'); grid on;
 drawnow;
+gca.Toolbar.Visible = 'off';
 exportgraphics(fig1, fullfile(plotDir, 'grafik_1.png'), 'Resolution', 300);
 
 % 2.2 Балансировка: скорость DL, при которой бюджеты DL и UL равны
@@ -514,7 +515,7 @@ if ~isempty(which('txsite')) && ~isempty(which('siteviewer'))
             'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9, ...
             'TransmitterPower',10^((L.pBS-30)/10));
         pmCI = propagationModel('close-in','ReferenceDistance',d0, ...
-            'PathLossExponent',alpha,'Sigma',0);
+            'PathLossExponent',alpha,'Sigma',1e-6);
         rxsTest = rxsite('Latitude',lat(1),'Longitude',lon(1), ...
             'AntennaHeight',hUE);
         plTest = pathloss(pmCI,rxsTest,txs(1),'Map','none');
@@ -572,6 +573,7 @@ if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
             geoscatter(axLR,lats,lons,40,'k','^','filled');
             try, geobasemap(axLR,'streets'); catch, geobasemap(axLR,'none'); end
             colorbar(axLR);
+            axLR.Toolbar.Visible = 'off';
             title(axLR,'SINR DL, Лонгли-Райс, дБ');
             drawnow;
             exportgraphics(figLR,fullfile(plotDir,'grafik_7_longley_rice.png'),'Resolution',300);
@@ -591,7 +593,14 @@ end
 % Экспортируйте квартал около Zero KM из OpenStreetMap в файл
 % Lab3/pokhara_quarter.osm. Без файла результаты не подменяются оценкой.
 osmFile = fullfile(plotDir,'pokhara_quarter.osm');
-if exist(osmFile,'file') == 2 && ~isempty(which('txsite'))
+if ~isfile(osmFile)
+    osmAtRoot = fullfile(plotDir,'..','pokhara_quarter.osm');
+    if isfile(osmAtRoot)
+        osmFile = osmAtRoot;
+    end
+end
+if isfile(osmFile) && ~isempty(which('txsite')) && ...
+        ~isempty(which('siteviewer')) && ~isempty(which('propagationModel'))
     try
         rtViewer = siteviewer('Basemap','openstreetmap', ...
             'Buildings',osmFile,'Terrain','none');
@@ -621,6 +630,7 @@ if exist(osmFile,'file') == 2 && ~isempty(which('txsite'))
                 plRT(goodQ)-plUMaQ(goodQ),'filled');
             try, geobasemap(axRT,'streets'); catch, geobasemap(axRT,'none'); end
             colorbar(axRT);
+            axRT.Toolbar.Visible = 'off';
             title(axRT,'Разность потерь: лучи минус UMa NLOS, дБ');
             drawnow;
             exportgraphics(figRT,fullfile(plotDir,'grafik_7_raytracing.png'),'Resolution',300);
@@ -633,7 +643,12 @@ if exist(osmFile,'file') == 2 && ~isempty(which('txsite'))
         fprintf('Трассировка OSM не выполнена: %s\n',ME.message);
     end
 else
-    fprintf('Трассировка OSM пропущена: нужен файл %s и Antenna Toolbox.\n',osmFile);
+    if ~isfile(osmFile)
+        fprintf('Трассировка OSM пропущена: файл не найден: %s\n',osmFile);
+        fprintf('Поместите pokhara_quarter.osm в папку Lab3 или в корень репозитория.\n');
+    else
+        fprintf('Трассировка OSM пропущена: проверьте доступность txsite, siteviewer и propagationModel.\n');
+    end
 end
 
 %% вспомогательные функции
