@@ -121,6 +121,7 @@ def main():
     ap.add_argument('--overpass', default=None, help='адрес зеркала Overpass API')
     ap.add_argument('--osm', default=None, help='файл выгрузки OSM (.osm/.osm.bz2) вместо запросов к Overpass')
     ap.add_argument('--tile', type=float, default=25, help='площадь одного запроса к Overpass, км²')
+    ap.add_argument('--timeout', type=int, default=600, help='таймаут одного запроса, с')
     ap.add_argument('--max-area', type=float, default=3000,
                     help='наибольшая допустимая площадь границы, км² (защита от выбора области вместо города)')
     ap.add_argument('--from-grid', default=None, help='готовый GeoJSON, без запросов к OSM')
@@ -131,8 +132,9 @@ def main():
     if not a.place:
         ap.error('Укажите город или --from-grid')
     ox.settings.use_cache = True
+    ox.settings.log_console = True
     ox.settings.cache_folder = 'cache'
-    ox.settings.requests_timeout = 600
+    ox.settings.requests_timeout = a.timeout
     out = a.out or a.place.split(',')[0].strip().lower().replace(' ', '_')
 
     city = (ox.geocode_to_gdf(f'R{a.relation}', by_osmid=True) if a.relation
@@ -160,6 +162,7 @@ def main():
 def download_buildings(a, city):
     print('Скачиваю контуры зданий (плитками, с повторами при ошибках сервера)…', flush=True)
     ox.settings.max_query_area_size = a.tile * 1e6        # крупный город делится на запросы по tile км²
+    print(f'Overpass: площадь запроса до {a.tile:g} км², таймаут {a.timeout} с', flush=True)
     servers = ([a.overpass] if a.overpass else []) + [s for s in OVERPASS if s != a.overpass]
     b = None
     for attempt in range(8):
