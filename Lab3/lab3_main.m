@@ -630,6 +630,9 @@ if isfile(osmFile) && ~isempty(which('txsite')) && ...
             axRT = geoaxes(figRT);
             geoscatter(axRT,latQ(goodQ),lonQ(goodQ),20, ...
                 plRT(goodQ)-plUMaQ(goodQ),'filled');
+            hold(axRT,'on');
+            geoscatter(axRT,txs(siteQ).Latitude,txs(siteQ).Longitude, ...
+                80,'k','^','filled');
             try, geobasemap(axRT,'streets'); catch, geobasemap(axRT,'none'); end
             colorbar(axRT);
             axRT.Toolbar.Visible = 'off';
