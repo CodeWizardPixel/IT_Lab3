@@ -442,7 +442,8 @@ else
     lons = lon0+xy(:,1)/(111320*cosd(lat0));
     latv = repelem(lats,3);
     lonv = repelem(lons,3);
-    angv = repmat([30;150;270],numel(lats),1);
+    azAngles = repmat([30 150 -90],1,numel(lats));
+    angv = [azAngles; zeros(size(azAngles))];
     txs = txsite('Latitude',latv,'Longitude',lonv,'AntennaHeight',hBS, ...
         'Antenna',ant,'AntennaAngle',angv, ...
         'TransmitterFrequency',L.fDL*1e9, ...
