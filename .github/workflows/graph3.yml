@@ -20,9 +20,35 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install osmnx folium matplotlib
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+      - name: Obtain Nepal OSM extract and select Pokhara
+        run: |
+          curl -fL --retry 2 --connect-timeout 20 --max-time 1200             -o nepal.osm.pbf https://download.geofabrik.de/asia/nepal-latest.osm.pbf
+          python - <<'PY'
+          import osmnx as ox
+          city = ox.geocode_to_gdf('R6104486', by_osmid=True)
+          w, s, e, n = city.total_bounds
+          print(f'Pokhara bbox: {w:.6f},{s:.6f},{e:.6f},{n:.6f}')
+          with open('pokhara_bbox.txt', 'w') as f:
+              f.write(f'{w-0.005},{s-0.005},{e+0.005},{n+0.005}')
+          PY
+          osmium extract -s complete_ways -b "$(cat pokhara_bbox.txt)"             nepal.osm.pbf -o pokhara.pbf
+          osmium cat pokhara.pbf -o pokhara.osm
+          osmium extract -s complete_ways             -b 83.9729,28.2106,83.9779,28.2151             nepal.osm.pbf -o pokhara_quarter.pbf
+          osmium cat pokhara_quarter.pbf -o Lab3/pokhara_quarter.osm
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          path = 'Lab3/pokhara_quarter.osm'
+          n = sum(any(t.attrib.get('k') == 'building' for t in w.findall('tag'))
+                  for _, w in ET.iterparse(path, events=['end']) if w.tag == 'way')
+          print('Quarter buildings:', n)
+          assert n > 0, 'No buildings found near Zero KM'
+          PY
+          gzip -9 -c pokhara.osm > pokhara.osm.gz
       - name: Analyze Pokhara and render graph 3
         run: |
-          python region_osm.py "Pokhara, Nepal" --relation 6104486 --cell 500 --out pokhara
+          python region_osm.py "Pokhara, Nepal" --relation 6104486 --cell 500 --out pokhara --osm pokhara.osm
           python - <<'PY'
           import json
           from pathlib import Path
@@ -44,4 +70,6 @@ jobs:
             pokhara_grid.csv
             pokhara_classes.json
             pokhara_map.html
+            pokhara.osm.gz
+            Lab3/pokhara_quarter.osm
           if-no-files-found: warn
