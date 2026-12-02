@@ -1,0 +1,39 @@
+name: Graph 3 - Pokhara land classes
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - region_osm.py
+      - .github/workflows/graph3.yml
+
+jobs:
+  graph3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install osmnx folium matplotlib
+      - name: Analyze Pokhara and render graph 3
+        run: |
+          python region_osm.py "Pokhara Metropolitan City, Kaski, Nepal" --cell 500 --out pokhara
+      - name: Upload graph and underlying data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokhara-graph3
+          path: |
+            pokhara_graph3.png
+            pokhara_graph3.svg
+            pokhara_graph3.drawio
+            pokhara_grid.geojson
+            pokhara_grid.csv
+            pokhara_classes.json
+            pokhara_map.html
+          if-no-files-found: warn
