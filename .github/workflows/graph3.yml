@@ -52,6 +52,7 @@ jobs:
         with:
           name: pokhara-graph3
           path: |
+            Lab3/grafik_*.png
             pokhara_graph3.png
             pokhara_graph3.svg
             pokhara_graph3.drawio
