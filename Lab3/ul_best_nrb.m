@@ -1,8 +1,17 @@
 function [best, hw] = ul_best_nrb(L, rate, im, tol)
-%UL_BEST_NRB  Выбор числа RB в восходящем канале: наименьшее N_RB, при котором
-%   аппаратный бюджет не более чем на tol дБ хуже максимального.
-% TODO: перебрать N_RB = 1..L.nRB, посчитать бюджет UL, отбросить недостижимые
-%       (b.feasible = false), выбрать наименьшее N_RB с hw >= max(hw) - tol.
-%       Вернуть best (структура link_budget) и вектор hw.
-error('Функция ul_best_nrb еще не написана');
+%UL_BEST_NRB  Минимальное число RB в пределах tol дБ от лучшего бюджета.
+if nargin < 4 || isempty(tol), tol = 0.5; end
+hw = NaN(1,L.nRB);
+for n = 1:L.nRB
+    b = link_budget(L, 'UL', rate, n, im);
+    if b.feasible
+        hw(n) = b.hw;
+    end
+end
+if ~any(isfinite(hw))
+    error('Требуемая скорость UL недостижима при имеющейся полосе.');
+end
+imax = max(hw(isfinite(hw)));
+nBest = find(hw >= imax-tol, 1, 'first');
+best = link_budget(L, 'UL', rate, nBest, im);
 end

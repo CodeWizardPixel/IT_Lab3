@@ -1,6 +1,13 @@
 function pl = pl_uma(d2d, fc, hBS, hUT)
-%PL_UMA  TR 38.901 Table 7.4.1-1, UMa NLOS = max(LOS, NLOS'); d2d - м, fc - ГГц.
-% TODO: TR 38.901 табл. 7.4.1-1 (UMa LOS с точкой излома, NLOS = max(LOS, NLOS)).
-%       Функция должна работать с вектором d2d.
-error('Функция pl_uma еще не написана');
+%PL_UMA  TR 38.901 UMa NLOS, табл. 7 (дистанция в метрах, fc в ГГц).
+c = 3e8;
+d3d = hypot(d2d, hBS-hUT);
+dBP = 4*(hBS-1)*(hUT-1)*fc*1e9/c;
+los1 = 28 + 22*log10(d3d) + 20*log10(fc);
+los2 = 28 + 40*log10(d3d) + 20*log10(fc) - ...
+       9*log10(dBP^2 + (hBS-hUT)^2);
+los = los1;
+los(d2d > dBP) = los2(d2d > dBP);
+nlos = 13.54 + 39.08*log10(d3d) + 20*log10(fc) - 0.6*(hUT-1.5);
+pl = max(los, nlos);
 end

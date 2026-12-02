@@ -1,9 +1,14 @@
 function oh = overhead(tech, link)
-%OVERHEAD  Доля служебных ресурсов.
-%   NR: TS 38.306 п. 4.1.2 (FR1): 0.14 DL, 0.08 UL.
-%   LTE: по структуре кадра TS 36.211: DL - 2 символа PDCCH из 14 (CFI = 2)
-%        и CRS двух портов вне области управления (12 RE из 168) = 3/14;
-%        UL - 2 символа DMRS из 14 = 2/14.
-% TODO: NR - TS 38.306 п. 4.1.2; LTE - оценка по структуре кадра (разд. 1.6).
-error('Функция overhead еще не написана');
+%OVERHEAD  Доля служебных ресурсов, разд. 1.6 методички.
+if strcmpi(tech, 'NR')
+    if strcmpi(link,'DL'), oh = 0.14;
+    elseif strcmpi(link,'UL'), oh = 0.08;
+    else, error('Направление должно быть DL или UL.'); end
+elseif strcmpi(tech, 'LTE')
+    if strcmpi(link,'DL'), oh = 3/14;
+    elseif strcmpi(link,'UL'), oh = 2/14;
+    else, error('Направление должно быть DL или UL.'); end
+else
+    error('Неизвестная технология.');
+end
 end
