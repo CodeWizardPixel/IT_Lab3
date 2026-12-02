@@ -122,6 +122,7 @@ fprintf('Пропускная способность соты DL %.0f Мбит/�
 %% 5.5 Только роль B: LTE FDD и TDD в диапазоне 2600 МГц (методичка п. 5.5)
 S   = [];                         % площади классов, км^2 (табл. «Площади классов местности»)
 rAb = [];                         % нагрузка абонента в ЧНН, Мбит/с (часть 6)
+if strcmpi(L.tech, 'LTE') && numel(S) == 4 && isscalar(rAb) && rAb > 0
 names = {'FDD 10+10 МГц', 'TDD 20 МГц, конф. 1', 'TDD 20 МГц, конф. 2'};
 Rk = zeros(3, 4); nS = zeros(3, 4); maplK = zeros(3, 4); cap = zeros(3, 2);
 for i = 1:3
@@ -160,9 +161,13 @@ subplot(1, 2, 2); bar(nS'); ylabel('Число сайтов по покрыти�
 figure('Name', 'График 10');
 bar(cap); set(gca, 'XTickLabel', names); ylabel('Пропускная способность соты, Мбит/с');
 legend('DL', 'UL'); grid on;
+else
+    fprintf('Пункт 5.5 пропущен: он предназначен только для роли B.\n');
+end
 
 %% 7.1 Карта по своей модели на подложке (базовый MATLAB)
 lat0 = []; lon0 = [];                        % центр своего района
+if ~isempty(lat0) && ~isempty(lon0)
 isd = res.ISD(2); hBS = C(2).hBS;
 xy = hex_sites(isd, 1);
 [gx, gy] = meshgrid(-1.2*isd:30:1.2*isd);
@@ -187,10 +192,14 @@ geoscatter(gx_, lat, lon, 8, sinrMap, 'filled', 'MarkerFaceAlpha', 0.5); hold(gx
 geoscatter(gx_, lat0 + xy(:, 2)/111320, lon0 + xy(:, 1)/(111320*cosd(lat0)), 40, 'k', '^', 'filled');
 colormap(gx_, turbo); clim([-5 25]); colorbar; title('SINR DL, дБ (без затенения)');
 fprintf('Доля точек с SINR выше требуемого: %.1f %%\n', 100*mean(sinrMap >= dl.sinr));
+else
+    fprintf('Пункт 7.1 пропущен: не заданы координаты центра района.\n');
+end
 
 %% 7.2 Карта в siteviewer (Communications/Antenna Toolbox, Phased Array System Toolbox)
 % Секторная диаграмма TR 36.814 как phased.CustomAntennaElement (как в примере
 % "SINR Map for a 5G Urban Macro-Cell Test Environment").
+if ~isempty(lat0) && ~isempty(lon0)
 azv = -180:180; elv = -90:90;
 [AZ, EL] = meshgrid(azv, elv);
 pat = sector_gain(AZ, -EL, tilt, 0);         % дБ относительно максимума; угол места вверх положителен
@@ -209,6 +218,9 @@ show(txs);
 sinr(txs, pm, 'ReceiverNoisePower', -174 + L.nfUE + 10*log10(L.nRB*12*L.scs*1e3), ...
      'ReceiverGain', 10*log10(L.nUErx/2), 'MaxRange', 1.5*isd, 'Resolution', 20);
 % Для рельефа: pmLR = propagationModel('longley-rice'); coverage(txs, pmLR, ...)
+else
+    fprintf('Пункт 7.2 пропущен: не заданы координаты центра района.\n');
+end
 
 %% вспомогательные функции
 function gap = dl_budget_gap(rate, L, imDL, hwUL)
