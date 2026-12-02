@@ -7,23 +7,22 @@ test_example                      % все строки должны быть OK
 
 %% 1. Паспорт слоя (заполните по спецификациям 3GPP, табл. «Источники параметров»)
 L = struct();
-L.tech     = '';                % 'LTE' или 'NR'
-L.duplex   = '';               % 'FDD' или 'TDD'
-L.fDL      = [];                % центральная частота DL, ГГц (TS 38.101-1, табл. 5.2-1)
-L.fUL      = [];                % центральная частота UL, ГГц
-L.bw       = [];                  % ширина канала, МГц
-L.scs      = [];                  % разнос поднесущих, кГц
-L.nRB      = [];                 % TS 38.101-1, табл. 5.3.2-1
-L.pattern  = '';             % NR TDD: шаблон слотов
-L.slotFormat = [];                % NR TDD: формат S-слота (TS 38.213, табл. 11.1.1-1)
-% L.cfg = 1; L.ssf = 7;           % LTE TDD: конфигурация UL/DL и спецсубкадра
-L.nTx      = [];                  % приемопередатчиков сектора
-L.nElem    = [];                  % антенных элементов сектора
+L.tech     = 'NR';
+L.duplex   = 'TDD';
+L.fDL      = 2.600;
+L.fUL      = 2.600;
+L.bw       = 80;
+L.scs      = 30;
+L.nRB      = 217;
+L.pattern  = 'DDDSU';
+L.slotFormat = 32;
+L.nTx      = 64;
+L.nElem    = 128;
 L.pBS      = 44 + 10*log10(L.bw/20);   % AAU: TR 37.910; пассивная панель: 46 + 10lg(B/10)
 L.pUE = 23; L.nUErx = 4; L.nfBS = 5; L.nfUE = 7; L.lossBS = 3; L.lossUE = 1;   % nUErx: 2 для LTE, 4 для NR
 L.thrMaxDL = 7.4063; L.thrMaxUL = 5.5547;   % NR: TS 38.214, табл. 5.1.3.1-2 / 5.1.3.1-1; LTE: 4.4 / 2.0 (TR 36.942, табл. A.1)
 
-V = struct('rDL', [], 'rUL', [], 'pEdge', [], 'etaDL', [], 'etaUL', [], 'pHL', [NaN NaN]);   % из табл. вариантов
+V = struct('rDL', 25e6, 'rUL', 1e6, 'pEdge', 0.90, 'etaDL', 0.50, 'etaUL', 0.40, 'pHL', [0.30 0.10]);   % из табл. вариантов
 
 [fdl, ful] = frame_fraction(L);
 fprintf('Доли кадра: DL %.3f, UL %.3f\n', fdl, ful);
