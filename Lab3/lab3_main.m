@@ -232,6 +232,135 @@ else
     fprintf('Пункт 5.5 пропущен: он предназначен только для роли B.\n');
 end
 
+%% 6. Модель трафика и емкость сети
+% Население и площади классов: табл. 17 отчета по Покхаре.
+areaKm2 = [1.50 0 94.88 367.67];
+population = [19923 0 391676 101905];
+
+% NTA, сентябрь 2026: 4G Ncell / 4G страны / население страны.
+nNcell4G = 12143991;
+nNepal4G = 26858267;
+nNepalPop = 29164578;
+operatorShare = nNcell4G/nNepal4G;
+penetration = nNepal4G/nNepalPop;
+activeK = population*operatorShare*penetration;
+
+% Потребление в Непале по данным ITU (2026), прогноз Ericsson для
+% региона Индия/Непал/Бутан. Доли ЧНН и DL из разд. 1.13 методички.
+vMonth = 17.6;           % ГБ/мес на абонента в 2026 г.
+growth = 0.11;           % ежегодный рост трафика на абонента
+kBusy = 0.08;            % доля суточного трафика в ЧНН
+kDL = 0.90;
+days = 30;
+u = 0.70;                % допустимая загрузка сети
+vMonth5 = vMonth*(1+growth)^5;
+
+rAb = vMonth*8e9*kBusy*kDL/(days*3600)/1e6;  % Мбит/с
+rAb5 = rAb*(1+growth)^5;
+demandK = activeK*rAb;
+demandK5 = activeK*rAb5;
+densityK = zeros(1,4);
+densityK(areaKm2>0) = demandK(areaKm2>0)./areaKm2(areaKm2>0);
+
+trafficTable = table({C.name}', areaKm2', population', round(activeK)', ...
+    demandK', densityK', ...
+    'VariableNames', {'Class','AreaKm2','Population','Subscribers', ...
+                      'LoadDL_Mbps','LoadDL_MbpsPerKm2'});
+disp(trafficTable)
+fprintf('Абонентов оператора: %.0f; в ЧНН %.4f Мбит/с на абонента\n', ...
+        sum(activeK), rAb);
+fprintf('Трафик DL: %.1f Мбит/с в 2026 г., %.1f Мбит/с в 2031 г.\n', ...
+        sum(demandK), sum(demandK5));
+fprintf('Месячный трафик: %.2f -> %.2f ГБ за 5 лет\n', vMonth, vMonth5);
+
+% Два LTE-слоя варианта 9: расчетные оценки по табл. 10 (LTE 2x2).
+% Для точного сравнения замените SE и покрытие A/B результатами команды.
+LA = L;
+LA.tech = 'LTE'; LA.duplex = 'FDD';
+LA.fDL = 0.9425; LA.fUL = 0.8975; LA.bw = 10;
+LA.scs = 15; LA.nRB = 50; LA.nTx = 4; LA.nElem = 32;
+LA.nUErx = 2; LA.pBS = 46 + 10*log10(LA.bw/10);
+LA.thrMaxDL = 4.4; LA.thrMaxUL = 2.0;
+
+LB = LA;
+LB.fDL = 2.655; LB.fUL = 2.535; LB.bw = 15;
+LB.nRB = 75; LB.pBS = 46 + 10*log10(LB.bw/10);
+
+layer = {LA, LB, L};
+layerName = {'A LTE B8'; 'B LTE B7'; 'C NR n41'};
+rDLlayer = [3e6 6e6 V.rDL];
+rULlayer = [512e3 512e3 V.rUL];
+
+% SE LTE 2x2 = 1.69 (табл. 10); NR = результат раздела 5.
+seDL = [1.69 1.69 meanSE];
+capDL = zeros(3,1);
+Ncover = zeros(3,4);
+for j = 1:3
+    Lj = layer{j};
+    [fd, ~] = frame_fraction(Lj);
+    capDL(j) = seDL(j)*Lj.nRB*12*Lj.scs*1e3*fd* ...
+               (1-overhead(Lj.tech,'DL'))/1e6;
+    if j == 3
+        Ncover(j,:) = ceil(areaKm2.*res.sitesPerKm2');
+    else
+        bjDL = link_budget(Lj,'DL',rDLlayer(j),Lj.nRB,imDL);
+        bjUL = ul_best_nrb(Lj,rULlayer(j),imUL);
+        for k = 1:4
+            if areaKm2(k) == 0
+                continue;
+            end
+            mDL = margin_mix(Lj.fDL,pHL(k),C(k).sf,V.pEdge,C(k).indoor);
+            mUL = margin_mix(Lj.fUL,pHL(k),C(k).sf,V.pEdge,C(k).indoor);
+            maplDL = bjDL.hw-mDL;
+            maplUL = bjUL.hw-mUL;
+            if maplDL <= maplUL
+                fLimit = Lj.fDL; mapl = maplDL;
+            else
+                fLimit = Lj.fUL; mapl = maplUL;
+            end
+            Rlayer = cell_range(C(k),mapl,fLimit);
+            Ncover(j,k) = ceil(areaKm2(k)*1e6/site_area(Rlayer));
+        end
+    end
+end
+
+Ncapacity = ceil(demandK./(u*3*capDL));
+Ncapacity5 = ceil(demandK5./(u*3*capDL));
+Ntotal = max(Ncover,Ncapacity);
+Ntotal5 = max(Ncover,Ncapacity5);
+vSwitch = nan(3,4);
+yearsSwitch = nan(3,4);
+for j = 1:3
+    for k = 1:4
+        if demandK(k) > 0
+            vSwitch(j,k) = vMonth*u*3*capDL(j)*Ncover(j,k)/demandK(k);
+            yearsSwitch(j,k) = max(0,log(vSwitch(j,k)/vMonth)/log(1+growth));
+        end
+    end
+end
+
+role = repelem(string(layerName),4);
+cls = repmat(string({C.name})',3,1);
+coverageSites = reshape(Ncover',[],1);
+capacitySites = reshape(Ncapacity',[],1);
+capacitySites5 = reshape(Ncapacity5',[],1);
+neededSites = reshape(Ntotal',[],1);
+neededSites5 = reshape(Ntotal5',[],1);
+switchGB = reshape(vSwitch',[],1);
+switchYears = reshape(yearsSwitch',[],1);
+capacityTable = table(role,cls,coverageSites,capacitySites,neededSites, ...
+    capacitySites5,neededSites5,switchGB,switchYears, ...
+    'VariableNames',{'Layer','Class','ByCoverage','ByCapacity2026', ...
+    'Total2026','ByCapacity2031','Total2031', ...
+    'SwitchGBperMonth','SwitchYears'});
+disp(capacityTable)
+fprintf('Пропускная способность соты DL A/B/C, Мбит/с: %.1f / %.1f / %.1f\n',capDL);
+fprintf('Число сайтов A/B/C по покрытию: %s\n',mat2str(sum(Ncover,2)'));
+fprintf('Число сайтов A/B/C по емкости (2026): %s\n',mat2str(sum(Ncapacity,2)'));
+fprintf('Итог A/B/C (2026): %s, прогноз 2031: %s\n', ...
+        mat2str(sum(Ntotal,2)'),mat2str(sum(Ntotal5,2)'));
+fprintf('Значения A/B: оценки по опорной SE LTE 2x2; нужны результаты ролей A и B.\n');
+
 %% 7.1 Карта по своей модели на подложке (базовый MATLAB)
 lat0 = []; lon0 = [];                        % центр своего района
 if ~isempty(lat0) && ~isempty(lon0)
