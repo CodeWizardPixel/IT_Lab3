@@ -411,75 +411,73 @@ exportgraphics(fig6,fullfile(plotDir,'grafik_6.png'),'Resolution',300);
 fprintf('График 6: %d сайтов, %d точек; SINR медиана %.2f дБ; выше порога %.1f %%\n', ...
     size(xy,1),numel(sinrMap),median(sinrMap),100*mean(sinrMap>=dl.sinr));
 
-%% 7.2 Карта в siteviewer с моделью close-in (график 7)
-if exist('txsite','file') ~= 2 || ...
-        exist('phased.CustomAntennaElement','class') ~= 8 || ...
-        exist('propagationModel','file') ~= 2
-    fprintf('Пункт 7.2 пропущен: нужны Communications и Phased Array System Toolbox.\n');
-else
-    % Двухточечное приближение UMa NLOS, 100 и 1000 м, для геометрии участка.
-    d1 = 100;
-    d2 = 1000;
-    hUE = 1.5;
-    d3d1 = hypot(d1,hBS-hUE);
-    d3d2 = hypot(d2,hBS-hUE);
-    pl1 = pl_uma(d1,L.fDL,hBS,hUE);
-    pl2 = pl_uma(d2,L.fDL,hBS,hUE);
-    alpha = (pl2-pl1)/(10*log10(d3d2/d3d1));
-    fspl1m = 20*log10(4*pi*L.fDL*1e9/3e8);
-    d0 = 10^((pl1-fspl1m-10*alpha*log10(d3d1))/(20-10*alpha));
-    fprintf('Модель close-in: alpha = %.4f, d0 = %.2f м\n',alpha,d0);
-    pm = propagationModel('close-in', ...
-        'ReferenceDistance',d0,'PathLossExponent',alpha,'Sigma',0.001);
+%% 7.2 Карта SINR DL по модели close-in (график 7)
+% Аппроксимация UMa NLOS на расстояниях 100 и 1000 м.
+d1 = 100;
+d2 = 1000;
+hUE = 1.5;
+d3d1 = hypot(d1,hBS-hUE);
+d3d2 = hypot(d2,hBS-hUE);
+pl1 = pl_uma(d1,L.fDL,hBS,hUE);
+pl2 = pl_uma(d2,L.fDL,hBS,hUE);
+alpha = (pl2-pl1)/(10*log10(d3d2/d3d1));
+fspl1m = 20*log10(4*pi*L.fDL*1e9/3e8);
+d0 = 10^((pl1-fspl1m-10*alpha*log10(d3d1))/(20-10*alpha));
+fprintf('Модель close-in: alpha = %.4f, d0 = %.2f м\n',alpha,d0);
 
-    azv = -180:180;
-    elv = -90:90;
-    [AZ,EL] = meshgrid(azv,elv);
-    pat = sector_gain(AZ,-EL,tilt,bs_gain(L.nElem));
-    ant = phased.CustomAntennaElement('AzimuthAngles',azv, ...
-        'ElevationAngles',elv,'MagnitudePattern',pat);
-    lats = lat0+xy(:,2)/111320;
-    lons = lon0+xy(:,1)/(111320*cosd(lat0));
-    latv = repelem(lats,3);
-    lonv = repelem(lons,3);
-    azAngles = repmat([30 150 -90],1,numel(lats));
-    angv = [azAngles; zeros(size(azAngles))];
-    txs = txsite('Latitude',latv,'Longitude',lonv,'AntennaHeight',hBS, ...
-        'Antenna',ant,'AntennaAngle',angv, ...
-        'TransmitterFrequency',L.fDL*1e9, ...
-        'TransmitterPower',10^((L.pBS-30)/10));
-    noiseWide = -174+L.nfUE+10*log10(L.nRB*12*L.scs*1e3);
-    gainUE = 10*log10(L.nUErx/2)-L.lossUE;
-
-    % Запись PNG без зависимости от возможности сделать снимок Site Viewer.
-    pd = feval('sinr',txs,pm,'Map','none', ...
-        'ReceiverNoisePower',noiseWide, ...
-        'ReceiverGain',gainUE,'MaxRange',1.5*isd,'Resolution',60);
-    fig7 = figure('Name','График 7','Visible','on');
-    ax7 = geoaxes(fig7);
-    try
-        geobasemap(ax7,'streets');
-    catch
-        geobasemap(ax7,'none');
+% Вычисление SINR без дополнительных антенных библиотек.
+rxCI = zeros(numel(gx),3*size(xy,1));
+j = 0;
+for site = 1:size(xy,1)
+    dx = gx(:)-xy(site,1);
+    dy = gy(:)-xy(site,2);
+    dist = hypot(dx,dy);
+    dist3d = hypot(dist,hBS-hUE);
+    az = atan2d(dy,dx);
+    theta = atand((hBS-hUE)./max(dist,10));
+    plCI = fspl1m+20*log10(d0)+10*alpha*log10(dist3d/d0);
+    for azSector = [30 150 270]
+        j = j+1;
+        phi = mod(az-azSector+180,360)-180;
+        rxCI(:,j) = pRB+sector_gain(phi,theta,tilt,p.gInt)-plCI;
     end
-    geoscatter(ax7,pd.Data.Latitude,pd.Data.Longitude, ...
-        12,pd.Data.SINR,'filled');
-    hold(ax7,'on');
-    geoscatter(ax7,latv,lonv,20,'k','^','filled');
-    clim(ax7,[-5 25]);
-    colorbar(ax7);
-    title(ax7,'SINR DL, close-in, дБ');
-    drawnow;
-    exportgraphics(fig7,fullfile(plotDir,'grafik_7.png'),'Resolution',300);
+end
+[bestCI,~] = max(rxCI,[],2);
+rxMwCI = 10.^(rxCI/10);
+signalMwCI = 10.^(bestCI/10);
+interferenceMwCI = V.etaDL*(sum(rxMwCI,2)-signalMwCI);
+sinrMapCI = bestCI+p.bf-10*log10(max(interferenceMwCI,0)+noiseMw);
 
-    % Интерактивная карта Site Viewer.
+fig7 = figure('Name','График 7','Visible','on');
+ax7 = geoaxes(fig7);
+try
+    geobasemap(ax7,'streets');
+catch
+    geobasemap(ax7,'none');
+end
+geoscatter(ax7,lat,lon,8,sinrMapCI,'filled','MarkerFaceAlpha',0.55);
+hold(ax7,'on');
+lats = lat0+xy(:,2)/111320;
+lons = lon0+xy(:,1)/(111320*cosd(lat0));
+geoscatter(ax7,lats,lons,40,'k','^','filled');
+clim(ax7,[-5 25]);
+colorbar(ax7);
+title(ax7,'SINR DL, close-in, дБ');
+drawnow;
+exportgraphics(fig7,fullfile(plotDir,'grafik_7.png'),'Resolution',300);
+fprintf('График 7: %d сайтов, %d точек; медиана SINR %.2f дБ; выше порога %.1f %%\n', ...
+    size(xy,1),numel(sinrMapCI),median(sinrMapCI),100*mean(sinrMapCI>=dl.sinr));
+
+% Site Viewer показывает положение сайтов; карта SINR уже построена выше.
+if exist('txsite','file') == 2 && exist('siteviewer','file') == 2
     try
+        txs = txsite('Latitude',lats,'Longitude',lons, ...
+            'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9, ...
+            'TransmitterPower',10^((L.pBS-30)/10));
         viewer = siteviewer('Basemap','openstreetmap');
         show(txs,'Map',viewer);
-        feval('sinr',txs,pm,'Map',viewer,'ReceiverNoisePower',noiseWide, ...
-            'ReceiverGain',gainUE,'MaxRange',1.5*isd,'Resolution',60);
     catch ME
-        fprintf('Site Viewer недоступен: %s\n',ME.message);
+        fprintf('Не удалось открыть Site Viewer: %s\n',ME.message);
     end
 end
 
