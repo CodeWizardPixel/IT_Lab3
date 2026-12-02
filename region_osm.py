@@ -216,6 +216,11 @@ def finish(a, b, city, crs, poly, out):
 
     summary = grid.groupby('cls')['cell_area'].sum() / 1e6
     total = summary.sum()
+    if summary.get(2, 0) == 0:
+        candidates = ((grid['far'] >= 0.5) & (grid['floors'] < 4) & (grid['bcr'] < 0.30)).sum()
+        print(f'Проверка классов: городских ячеек нет; '
+              f'{candidates} ячеек имеют FAR >= 0.5, но этажность < 4.')
+        print('Это соответствует табл. 9; для проверки реальной этажности нужны снимки и building:levels.')
     print('\nКласс местности            площадь, км²   доля')
     for k in (1, 2, 3, 4):
         s = summary.get(k, 0.0)
@@ -223,7 +228,7 @@ def finish(a, b, city, crs, poly, out):
     print(f'   итого                  {total:10.1f}')
 
     geo = grid.to_crs(4326)
-    cen = geo.geometry.centroid
+    cen = grid.geometry.centroid.to_crs(4326)
     pd.DataFrame({'lat': cen.y, 'lon': cen.x, 'area_km2': grid['cell_area'] / 1e6, 'bcr': grid['bcr'],
                   'floors': grid['floors'], 'far': grid['far'], 'cls': grid['cls']}).to_csv(f'{out}_grid.csv', index=False)
     geo[['bcr', 'floors', 'far', 'cls', 'geometry']].to_file(f'{out}_grid.geojson', driver='GeoJSON')
