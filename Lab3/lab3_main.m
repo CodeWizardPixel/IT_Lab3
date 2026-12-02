@@ -7,6 +7,8 @@ test_example                      % все строки должны быть OK
 
 %% 1. Паспорт слоя (заполните по спецификациям 3GPP, табл. «Источники параметров»)
 L = struct();
+plotDir = fileparts(mfilename('fullpath'));
+if isempty(plotDir), plotDir = pwd; end
 L.tech     = 'NR';
 L.duplex   = 'TDD';
 L.fDL      = 2.600;
@@ -46,13 +48,15 @@ dl = link_budget(L, 'DL', V.rDL, L.nRB, imDL);
 fprintf('DL: SE %.3f, SINR %.2f дБ, бюджет %.2f дБ\n', dl.se, dl.sinr, dl.hw);
 fprintf('UL: N_RB %d, SE %.3f, SINR %.2f дБ, бюджет %.2f дБ\n', ul.nRB, ul.se, ul.sinr, ul.hw);
 
-figure('Name', 'График 1');
+fig1 = figure('Name', 'График 1', 'Visible', 'on');
 yyaxis left;  plot(1:L.nRB, hwUL, 'LineWidth', 1.2); hold on;
 plot(ul.nRB, ul.hw, 'o'); yline(max(hwUL) - 0.5, '--'); ylabel('Аппаратный бюджет UL, дБ');
 s = zeros(1, L.nRB);
 for n = 1:L.nRB, b = link_budget(L, 'UL', V.rUL, n, imUL); s(n) = b.sinr; end
 yyaxis right; plot(1:L.nRB, s); ylabel('Требуемое SINR, дБ');
 xlabel('N_{RB}'); grid on;
+drawnow;
+exportgraphics(fig1, fullfile(plotDir, 'grafik_1.png'), 'Resolution', 300);
 
 % 2.2 Балансировка: скорость DL, при которой бюджеты DL и UL равны
 rMaxDL = L.thrMaxDL * L.nRB * 12 * L.scs * 1e3 * fdl * ...
@@ -97,8 +101,10 @@ if exist('nrPathLoss', 'file') == 2
     cfg = nrPathLossConfig; cfg.Scenario = 'UMa';
     bs = [0; 0; 30]; ue = [d; zeros(size(d)); 1.5*ones(size(d))];
     plRef = nrPathLoss(cfg, L.fDL*1e9, false, bs, ue);
-    figure('Name', 'График 4'); semilogx(d, pl_uma(d, L.fDL, 30, 1.5), d, plRef, '--');
+    fig4 = figure('Name', 'График 4', 'Visible', 'on'); semilogx(d, pl_uma(d, L.fDL, 30, 1.5), d, plRef, '--');
     legend('pl\_uma', 'nrPathLoss'); xlabel('d_{2D}, м'); ylabel('Потери, дБ'); grid on;
+    drawnow;
+    exportgraphics(fig4, fullfile(plotDir, 'grafik_4.png'), 'Resolution', 300);
 else
     fprintf('График 4 пропущен: функция nrPathLoss недоступна (нужен 5G Toolbox).\n');
 end
@@ -141,7 +147,7 @@ fprintf('Ожидаемая доля на краю соты: %.1f%% (не то �
 fprintf('Запас на помехи: модель %.2f дБ, формула (7) %.2f дБ\n', ...
         marginSim, marginAnalytic);
 
-figure('Name', 'График 5');
+fig5 = figure('Name', 'График 5', 'Visible', 'on');
 subplot(1,2,1);
 cdfplot_(sinr(c)); hold on;
 cdfplot_(sinrF(cF));
@@ -153,7 +159,8 @@ cdfplot_(se(c)); hold on;
 cdfplot_(seF(cF));
 xlabel('SE, бит/с/Гц');
 legend('Нагрузка варианта', 'Полная нагрузка', 'Location', 'best');
-exportgraphics(gcf, 'grafik_5.png', 'Resolution', 300);
+drawnow;
+exportgraphics(fig5, fullfile(plotDir, 'grafik_5.png'), 'Resolution', 300);
 
 % Таблица 10 методички: NR 32T MU-MIMO (DL 11-13), IMT-2020 (DL 7.8).
 % Для UL используем консервативный ориентир LTE 1x4 (1.103 бит/с/Гц).
@@ -210,13 +217,17 @@ for i = 1:3
     fprintf('   соты DL/UL %.1f/%.1f Мбит/с, сайта %.1f/%.1f; абонентов сети %.0f тыс.\n', cap(i, :), 3*cap(i, :), ...
             0.7*3*cap(i, 1)*sum(nS(i, :))/rAb/1e3);
 end
-figure('Name', 'График 9');
+fig9 = figure('Name', 'График 9', 'Visible', 'on');
 subplot(1, 2, 1); bar(Rk'); ylabel('Радиус соты, м'); grid on;
 set(gca, 'XTickLabel', {C.name}); legend(names, 'Location', 'northwest');
 subplot(1, 2, 2); bar(nS'); ylabel('Число сайтов по покрытию'); grid on; set(gca, 'XTickLabel', {C.name});
-figure('Name', 'График 10');
+drawnow;
+exportgraphics(fig9, fullfile(plotDir, 'grafik_9.png'), 'Resolution', 300);
+fig10 = figure('Name', 'График 10', 'Visible', 'on');
 bar(cap); set(gca, 'XTickLabel', names); ylabel('Пропускная способность соты, Мбит/с');
 legend('DL', 'UL'); grid on;
+drawnow;
+exportgraphics(fig10, fullfile(plotDir, 'grafik_10.png'), 'Resolution', 300);
 else
     fprintf('Пункт 5.5 пропущен: он предназначен только для роли B.\n');
 end
@@ -243,11 +254,13 @@ end
 noise = 10^((-174 + L.nfUE + 10*log10(12*L.scs*1e3))/10);
 sinrMap = best + p.bf - 10*log10(V.etaDL*(sum(10.^(rx/10), 2) - 10.^(best/10)) + noise);
 lat = lat0 + gy(:)/111320; lon = lon0 + gx(:)./(111320*cosd(lat0));
-figure('Name', 'График 6'); gx_ = geoaxes; geobasemap(gx_, 'streets');
+fig6 = figure('Name', 'График 6', 'Visible', 'on'); gx_ = geoaxes; geobasemap(gx_, 'streets');
 geoscatter(gx_, lat, lon, 8, sinrMap, 'filled', 'MarkerFaceAlpha', 0.5); hold(gx_, 'on');
 geoscatter(gx_, lat0 + xy(:, 2)/111320, lon0 + xy(:, 1)/(111320*cosd(lat0)), 40, 'k', '^', 'filled');
 colormap(gx_, turbo); clim([-5 25]); colorbar; title('SINR DL, дБ (без затенения)');
 fprintf('Доля точек с SINR выше требуемого: %.1f %%\n', 100*mean(sinrMap >= dl.sinr));
+drawnow;
+exportgraphics(fig6, fullfile(plotDir, 'grafik_6.png'), 'Resolution', 300);
 else
     fprintf('Пункт 7.1 пропущен: не заданы координаты центра района.\n');
 end
