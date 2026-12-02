@@ -214,6 +214,24 @@ def finish(a, b, city, crs, poly, out):
     grid['far'] = grid['bcr'] * grid['floors']
     grid['cls'] = classify(grid['bcr'].values, grid['floors'].values)
 
+    # Поправки после визуальной проверки пяти квадратов, табл. 18 отчета.
+    if a.relation == 6104486 and a.cell == 500:
+        corrections = {905: (0.2906, 0.2958, 0.6082),
+                       906: (0.2957, 0.3008, 0.6012),
+                       941: (0.0294, 0.0357, 0.0686),
+                       1097: (0.0287, 0.0382, 0.0765),
+                       1439: (0.0296, 0.0350, 0.0701)}
+        for number, (before, bcr, far) in corrections.items():
+            idx = number - 1
+            if idx >= len(grid) or abs(grid.at[idx, 'bcr'] - before) > 0.002:
+                raise ValueError(f'Ячейка {number}: исходная сетка OSM изменилась, проверьте поправку.')
+            grid.at[idx, 'bcr'] = bcr
+            grid.at[idx, 'far'] = far
+            grid.at[idx, 'floors'] = far / bcr
+            grid.at[idx, 'built'] = bcr * grid.at[idx, 'cell_area']
+            grid.at[idx, 'cls'] = int(classify(np.array([bcr]), np.array([far / bcr]))[0])
+        print('Учтены ручные поправки пяти ячеек по таблице 18.')
+
     summary = grid.groupby('cls')['cell_area'].sum() / 1e6
     total = summary.sum()
     if summary.get(2, 0) == 0:
