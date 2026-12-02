@@ -22,7 +22,15 @@ jobs:
           python -m pip install osmnx folium matplotlib
       - name: Analyze Pokhara and render graph 3
         run: |
-          python region_osm.py "Pokhara Metropolitan City, Kaski, Nepal" --cell 500 --out pokhara
+          python region_osm.py "Pokhara, Nepal" --relation 6104486 --cell 500 --out pokhara
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d = json.loads(Path("pokhara_classes.json").read_text(encoding="utf-8"))
+          assert 400 < d["итого"] < 550, f"Неверная площадь города: {d}"
+          assert Path("pokhara_graph3.png").stat().st_size > 20000
+          print("Площадь и изображение проверены:", d)
+          PY
       - name: Upload graph and underlying data
         if: always()
         uses: actions/upload-artifact@v4
