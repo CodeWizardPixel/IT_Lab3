@@ -1,0 +1,216 @@
+%% ЛР3. Радиочастотное планирование LTE и 5G NR - главный скрипт
+% Выполняйте по секциям (Ctrl+Enter). Функции лежат в этой же папке.
+% Сначала добейтесь, чтобы test_example выдавал OK, затем введите параметры своего варианта.
+
+%% 0. Проверка функций на сквозном примере
+test_example                      % все строки должны быть OK
+
+%% 1. Паспорт слоя (заполните по спецификациям 3GPP, табл. «Источники параметров»)
+L = struct();
+L.tech     = '';                % 'LTE' или 'NR'
+L.duplex   = '';               % 'FDD' или 'TDD'
+L.fDL      = [];                % центральная частота DL, ГГц (TS 38.101-1, табл. 5.2-1)
+L.fUL      = [];                % центральная частота UL, ГГц
+L.bw       = [];                  % ширина канала, МГц
+L.scs      = [];                  % разнос поднесущих, кГц
+L.nRB      = [];                 % TS 38.101-1, табл. 5.3.2-1
+L.pattern  = '';             % NR TDD: шаблон слотов
+L.slotFormat = [];                % NR TDD: формат S-слота (TS 38.213, табл. 11.1.1-1)
+% L.cfg = 1; L.ssf = 7;           % LTE TDD: конфигурация UL/DL и спецсубкадра
+L.nTx      = [];                  % приемопередатчиков сектора
+L.nElem    = [];                  % антенных элементов сектора
+L.pBS      = 44 + 10*log10(L.bw/20);   % AAU: TR 37.910; пассивная панель: 46 + 10lg(B/10)
+L.pUE = 23; L.nUErx = 4; L.nfBS = 5; L.nfUE = 7; L.lossBS = 3; L.lossUE = 1;   % nUErx: 2 для LTE, 4 для NR
+L.thrMaxDL = 7.4063; L.thrMaxUL = 5.5547;   % NR: TS 38.214, табл. 5.1.3.1-2 / 5.1.3.1-1; LTE: 4.4 / 2.0 (TR 36.942, табл. A.1)
+
+V = struct('rDL', [], 'rUL', [], 'pEdge', [], 'etaDL', [], 'etaUL', [], 'pHL', [NaN NaN]);   % из табл. вариантов
+
+[fdl, ful] = frame_fraction(L);
+fprintf('Доли кадра: DL %.3f, UL %.3f\n', fdl, ful);
+nLayers = min(L.nTx, L.nUErx);    % число слоев DL: не больше антенн станции и терминала
+if strcmp(L.tech, 'NR')
+    fprintf('Пик DL %.0f Мбит/с (%d слоя, 256QAM), пик UL %.1f Мбит/с\n', ...
+            peak_rate_nr(L.nRB, L.scs, nLayers, 8, fdl, 'DL'), nLayers, peak_rate_nr(L.nRB, L.scs, 1, 6, ful, 'UL'));
+else
+    [pDL, pUL] = peak_rate_lte(L.nRB, nLayers, fdl, ful);
+    fprintf('Пик DL %.1f Мбит/с (%d слоя, 64QAM), пик UL %.1f Мбит/с\n', pDL, nLayers, pUL);
+end
+if strcmp(L.tech, 'NR') && exist('nrTBS', 'file') == 2      % проверка размера блока (5G Toolbox)
+    tbs = nrTBS("256QAM", nLayers, L.nRB, 12*14 - 12, 948/1024);
+    fprintf('nrTBS: %d бит на слот -> %.0f Мбит/с при непрерывной передаче\n', tbs, tbs*2^log2(L.scs/15)*1e3/1e6);
+end
+
+%% 2. Бюджет канала связи
+imDL = -10*log10(1 - V.etaDL); imUL = -10*log10(1 - V.etaUL);
+dl = link_budget(L, 'DL', V.rDL, L.nRB, imDL);
+[ul, hwUL] = ul_best_nrb(L, V.rUL, imUL);
+fprintf('DL: SE %.3f, SINR %.2f дБ, бюджет %.2f дБ\n', dl.se, dl.sinr, dl.hw);
+fprintf('UL: N_RB %d, SE %.3f, SINR %.2f дБ, бюджет %.2f дБ\n', ul.nRB, ul.se, ul.sinr, ul.hw);
+
+figure('Name', 'График 1');
+yyaxis left;  plot(1:L.nRB, hwUL, 'LineWidth', 1.2); hold on;
+plot(ul.nRB, ul.hw, 'o'); yline(max(hwUL) - 0.5, '--'); ylabel('Аппаратный бюджет UL, дБ');
+s = zeros(1, L.nRB);
+for n = 1:L.nRB, b = link_budget(L, 'UL', V.rUL, n, imUL); s(n) = b.sinr; end
+yyaxis right; plot(1:L.nRB, s); ylabel('Требуемое SINR, дБ');
+xlabel('N_{RB}'); grid on;
+
+% 2.2 Балансировка: скорость DL, при которой бюджеты DL и UL равны
+rBal = [];            % TODO: fzero по скорости r: бюджет DL(r) = бюджет UL
+fprintf('Сбалансированная скорость DL на краю: %.1f Мбит/с\n', rBal/1e6);
+
+%% 2.3 Канальное моделирование (5G Toolbox / LTE Toolbox), методичка п. 2.3
+% NR:  openExample('5g/NewRadioPDSCHThroughputExample')
+%      openExample('5g/NewRadioPUSCHThroughputExample')
+% LTE: lteThroughputAnalyzer   (приложение, нисходящий канал; User defined - структура lteRMCDL)
+%      openExample('lte/PDSCHThroughputConformanceExample')
+%      openExample('lte/PUSCHConformanceExample')
+% Впишите SNR, при котором пропускная способность равна 90 % максимальной:
+snrSimDL = [];   % дБ
+snrSimUL = [];   % дБ
+if ~isempty(snrSimDL) && ~isempty(snrSimUL)
+    fprintf('DL: SINR по Шеннону %.1f дБ, по моделированию %.1f дБ, бюджет %.1f дБ\n', ...
+            dl.sinr, snrSimDL, dl.hw + dl.sinr - snrSimDL);
+    fprintf('UL: SINR по Шеннону %.1f дБ, по моделированию %.1f дБ, бюджет %.1f дБ\n', ...
+            ul.sinr, snrSimUL, ul.hw + ul.sinr - snrSimUL);
+end
+
+%% 4. Радиус соты и плотность сайтов по классам
+C = morph_classes(); pHL = [V.pHL 0 0];
+res = table('Size', [4 6], 'VariableTypes', repmat("double", 1, 6), ...
+            'VariableNames', {'margin', 'maplDL', 'maplUL', 'R', 'ISD', 'sitesPerKm2'}, ...
+            'RowNames', {C.name});
+for k = 1:4
+    m = margin_mix(L.fUL, pHL(k), C(k).sf, V.pEdge, C(k).indoor);
+    mapl = [dl.hw, ul.hw] - m;
+    [~, lim] = min(mapl); f = [L.fDL L.fUL];
+    R = cell_range(C(k), min(mapl), f(lim));
+    res{k, :} = [m, mapl, R, 1.5*R, 1e6/site_area(R)];
+end
+disp(res)
+
+% Проверка своей модели функцией nrPathLoss (5G Toolbox)
+if exist('nrPathLoss', 'file') == 2
+    d = logspace(log10(50), log10(5000), 60);
+    cfg = nrPathLossConfig; cfg.Scenario = 'UMa';
+    bs = [0; 0; 30]; ue = [d; zeros(size(d)); 1.5*ones(size(d))];
+    plRef = nrPathLoss(cfg, L.fDL*1e9, false, bs, ue);
+    figure('Name', 'График 4'); semilogx(d, pl_uma(d, L.fDL, 30, 1.5), d, plRef, '--');
+    legend('pl\_uma', 'nrPathLoss'); xlabel('d_{2D}, м'); ylabel('Потери, дБ'); grid on;
+end
+
+%% 5. Системное моделирование (класс «городская»)
+p = struct('isd', res.ISD(2), 'fc', L.fDL, 'pBS', L.pBS, 'gInt', 8 + 10*log10(L.nElem/L.nTx), ...
+           'bf', 10*log10(L.nTx/2), 'nRB', L.nRB, 'scs', L.scs, 'nfUE', L.nfUE, 'hBS', C(2).hBS, ...
+           'indoor', 0.8, 'pHL', V.pHL(2), 'sf', 6, 'load', V.etaDL, 'layers', nLayers, ...
+           'thrMax', L.thrMaxDL, 'nUE', 4000, 'seed', 1);
+[sinr, se, c] = sim_dl(p);
+p.load = 1; [sinrF, seF, cF] = sim_dl(p);
+fprintf('SINR медиана %.1f дБ; SE средняя %.2f (полная нагрузка %.2f), 5%% %.2f бит/с/Гц\n', ...
+        median(sinr(c)), mean(se(c)), mean(seF(cF)), quantile5(se(c)));
+figure('Name', 'График 5');
+subplot(1, 2, 1); cdfplot_(sinr(c)); xlabel('SINR, дБ');
+subplot(1, 2, 2); cdfplot_(se(c)); hold on; cdfplot_(seF(cF)); xlabel('SE, бит/с/Гц');
+legend('нагрузка варианта', 'полная нагрузка');
+capCell = mean(se(c))*L.nRB*12*L.scs*1e3*fdl*(1 - overhead(L.tech, 'DL'))/1e6;
+fprintf('Пропускная способность соты DL %.0f Мбит/с, сайта %.0f Мбит/с\n', capCell, 3*capCell);
+
+%% 5.5 Только роль B: LTE FDD и TDD в диапазоне 2600 МГц (методичка п. 5.5)
+S   = [];                         % площади классов, км^2 (табл. «Площади классов местности»)
+rAb = [];                         % нагрузка абонента в ЧНН, Мбит/с (часть 6)
+names = {'FDD 10+10 МГц', 'TDD 20 МГц, конф. 1', 'TDD 20 МГц, конф. 2'};
+Rk = zeros(3, 4); nS = zeros(3, 4); maplK = zeros(3, 4); cap = zeros(3, 2);
+for i = 1:3
+    Lb = struct('tech', 'LTE', 'scs', 15, 'nTx', 2, 'nElem', 16, 'pUE', 23, 'nUErx', 2, ...
+                'nfBS', 5, 'nfUE', 7, 'lossBS', 3, 'lossUE', 1, 'thrMaxDL', 4.4, 'thrMaxUL', 2.0);
+    if i == 1      % B7: UL 2500-2570, DL 2620-2690 МГц (TS 36.101, табл. 5.5-1)
+        Lb.duplex = 'FDD'; Lb.fDL = 2.655; Lb.fUL = 2.535; Lb.bw = 10; Lb.nRB = 50;
+    else           % B38: 2570-2620 МГц
+        Lb.duplex = 'TDD'; Lb.fDL = 2.595; Lb.fUL = 2.595; Lb.bw = 20; Lb.nRB = 100;
+        Lb.cfg = i - 1; Lb.ssf = 7;
+    end
+    Lb.pBS = 46 + 10*log10(Lb.bw/10);
+    [fd, fu] = frame_fraction(Lb);
+    dlB = link_budget(Lb, 'DL', V.rDL, Lb.nRB, imDL);
+    ulB = ul_best_nrb(Lb, V.rUL, imUL);
+    for k = 1:4
+        mDL = margin_mix(Lb.fDL, pHL(k), C(k).sf, V.pEdge, C(k).indoor);
+        mUL = margin_mix(Lb.fUL, pHL(k), C(k).sf, V.pEdge, C(k).indoor);
+        [maplK(i, k), lim] = min([dlB.hw - mDL, ulB.hw - mUL]);
+        f = [Lb.fDL Lb.fUL];
+        Rk(i, k) = cell_range(C(k), maplK(i, k), f(lim));
+        nS(i, k) = ceil(S(k)*1e6/site_area(Rk(i, k)));
+    end
+    cap(i, :) = [1.69*Lb.nRB*180e3*fd*(1 - overhead('LTE', 'DL')), ...
+                 0.735*Lb.nRB*180e3*fu*(1 - overhead('LTE', 'UL'))]/1e6;   % TR 25.912, ISD 500 м
+    fprintf('%s: доли %.3f/%.3f, бюджет DL %.1f, UL %.1f дБ (N_RB %d)\n', names{i}, fd, fu, dlB.hw, ulB.hw, ulB.nRB);
+    fprintf('   МДП %s дБ, R %s м, сайтов %s (всего %d)\n', mat2str(round(10*maplK(i, :))/10), ...
+            mat2str(round(Rk(i, :))), mat2str(nS(i, :)), sum(nS(i, :)));
+    fprintf('   соты DL/UL %.1f/%.1f Мбит/с, сайта %.1f/%.1f; абонентов сети %.0f тыс.\n', cap(i, :), 3*cap(i, :), ...
+            0.7*3*cap(i, 1)*sum(nS(i, :))/rAb/1e3);
+end
+figure('Name', 'График 9');
+subplot(1, 2, 1); bar(Rk'); ylabel('Радиус соты, м'); grid on;
+set(gca, 'XTickLabel', {C.name}); legend(names, 'Location', 'northwest');
+subplot(1, 2, 2); bar(nS'); ylabel('Число сайтов по покрытию'); grid on; set(gca, 'XTickLabel', {C.name});
+figure('Name', 'График 10');
+bar(cap); set(gca, 'XTickLabel', names); ylabel('Пропускная способность соты, Мбит/с');
+legend('DL', 'UL'); grid on;
+
+%% 7.1 Карта по своей модели на подложке (базовый MATLAB)
+lat0 = []; lon0 = [];                        % центр своего района
+isd = res.ISD(2); hBS = C(2).hBS;
+xy = hex_sites(isd, 1);
+[gx, gy] = meshgrid(-1.2*isd:30:1.2*isd);
+tilt = atand((hBS - 1.5)/(0.7*isd/sqrt(3)));
+rx = -inf(numel(gx), 3*size(xy, 1)); j = 0;
+pRB = L.pBS - 10*log10(L.nRB);
+for s = 1:size(xy, 1)
+    d = hypot(gx(:) - xy(s, 1), gy(:) - xy(s, 2));
+    az = atan2d(gy(:) - xy(s, 2), gx(:) - xy(s, 1));
+    th = atand((hBS - 1.5)./max(d, 10));
+    for a = [30 150 270]
+        j = j + 1;
+        rx(:, j) = pRB + sector_gain(mod(az - a + 180, 360) - 180, th, tilt, p.gInt) - pl_uma(d, L.fDL, hBS, 1.5);
+    end
+end
+[best, ~] = max(rx, [], 2);
+noise = 10^((-174 + L.nfUE + 10*log10(12*L.scs*1e3))/10);
+sinrMap = best + p.bf - 10*log10(V.etaDL*(sum(10.^(rx/10), 2) - 10.^(best/10)) + noise);
+lat = lat0 + gy(:)/111320; lon = lon0 + gx(:)./(111320*cosd(lat0));
+figure('Name', 'График 6'); gx_ = geoaxes; geobasemap(gx_, 'streets');
+geoscatter(gx_, lat, lon, 8, sinrMap, 'filled', 'MarkerFaceAlpha', 0.5); hold(gx_, 'on');
+geoscatter(gx_, lat0 + xy(:, 2)/111320, lon0 + xy(:, 1)/(111320*cosd(lat0)), 40, 'k', '^', 'filled');
+colormap(gx_, turbo); clim([-5 25]); colorbar; title('SINR DL, дБ (без затенения)');
+fprintf('Доля точек с SINR выше требуемого: %.1f %%\n', 100*mean(sinrMap >= dl.sinr));
+
+%% 7.2 Карта в siteviewer (Communications/Antenna Toolbox, Phased Array System Toolbox)
+% Секторная диаграмма TR 36.814 как phased.CustomAntennaElement (как в примере
+% "SINR Map for a 5G Urban Macro-Cell Test Environment").
+azv = -180:180; elv = -90:90;
+[AZ, EL] = meshgrid(azv, elv);
+pat = sector_gain(AZ, -EL, tilt, 0);         % дБ относительно максимума; угол места вверх положителен
+ant = phased.CustomAntennaElement('AzimuthAngles', azv, 'ElevationAngles', elv, 'MagnitudePattern', pat);
+lats = lat0 + xy(:, 2)/111320; lons = lon0 + xy(:, 1)/(111320*cosd(lat0));
+latv = repelem(lats, 3); lonv = repelem(lons, 3);
+angv = repmat([30; 150; 270], numel(lats), 1);
+txs = txsite('Latitude', latv, 'Longitude', lonv, 'AntennaHeight', hBS, 'Antenna', ant, ...
+             'AntennaAngle', angv, 'TransmitterFrequency', L.fDL*1e9, ...
+             'TransmitterPower', 10^((L.pBS - 30)/10));      % мощность в ваттах
+% Модель close-in (логнормальная модель PL(d0) + 10*alpha*lg(d/d0)), эквивалентная UMa NLOS:
+alpha = []; d0 = [];  % TODO: подберите и выведите параметры, при которых close-in = UMa NLOS
+pm = propagationModel('close-in', 'ReferenceDistance', d0, 'PathLossExponent', alpha, 'Sigma', 0);
+viewer = siteviewer('Basemap', 'openstreetmap');
+show(txs);
+sinr(txs, pm, 'ReceiverNoisePower', -174 + L.nfUE + 10*log10(L.nRB*12*L.scs*1e3), ...
+     'ReceiverGain', 10*log10(L.nUErx/2), 'MaxRange', 1.5*isd, 'Resolution', 20);
+% Для рельефа: pmLR = propagationModel('longley-rice'); coverage(txs, pmLR, ...)
+
+%% вспомогательные функции
+function v = field(s, name)
+v = s.(name);
+end
+
+function cdfplot_(x)
+x = sort(x(:)); plot(x, (1:numel(x))/numel(x), 'LineWidth', 1.2); grid on; ylabel('Доля абонентов');
+end
