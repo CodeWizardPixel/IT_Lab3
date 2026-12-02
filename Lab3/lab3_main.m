@@ -55,7 +55,10 @@ yyaxis right; plot(1:L.nRB, s); ylabel('Требуемое SINR, дБ');
 xlabel('N_{RB}'); grid on;
 
 % 2.2 Балансировка: скорость DL, при которой бюджеты DL и UL равны
-rBal = [];            % TODO: fzero по скорости r: бюджет DL(r) = бюджет UL
+rMaxDL = L.thrMaxDL * L.nRB * 12 * L.scs * 1e3 * fdl * ...
+         (1 - overhead(L.tech, 'DL'));
+rBal = fzero(@(rate) dl_budget_gap(rate, L, imDL, ul.hw), ...
+             [V.rDL, rMaxDL]);
 fprintf('Сбалансированная скорость DL на краю: %.1f Мбит/с\n', rBal/1e6);
 
 %% 2.3 Канальное моделирование (5G Toolbox / LTE Toolbox), методичка п. 2.3
@@ -96,6 +99,8 @@ if exist('nrPathLoss', 'file') == 2
     plRef = nrPathLoss(cfg, L.fDL*1e9, false, bs, ue);
     figure('Name', 'График 4'); semilogx(d, pl_uma(d, L.fDL, 30, 1.5), d, plRef, '--');
     legend('pl\_uma', 'nrPathLoss'); xlabel('d_{2D}, м'); ylabel('Потери, дБ'); grid on;
+else
+    fprintf('График 4 пропущен: функция nrPathLoss недоступна (нужен 5G Toolbox).\n');
 end
 
 %% 5. Системное моделирование (класс «городская»)
@@ -206,6 +211,11 @@ sinr(txs, pm, 'ReceiverNoisePower', -174 + L.nfUE + 10*log10(L.nRB*12*L.scs*1e3)
 % Для рельефа: pmLR = propagationModel('longley-rice'); coverage(txs, pmLR, ...)
 
 %% вспомогательные функции
+function gap = dl_budget_gap(rate, L, imDL, hwUL)
+b = link_budget(L, 'DL', rate, L.nRB, imDL);
+gap = b.hw - hwUL;
+end
+
 function v = field(s, name)
 v = s.(name);
 end
