@@ -122,6 +122,8 @@ def main():
     ap.add_argument('--osm', default=None, help='файл выгрузки OSM (.osm/.osm.bz2) вместо запросов к Overpass')
     ap.add_argument('--tile', type=float, default=25, help='площадь одного запроса к Overpass, км²')
     ap.add_argument('--timeout', type=int, default=600, help='таймаут одного запроса, с')
+    ap.add_argument('--user-agent', default='IT-Lab3-RegionOSM/1.0 (+https://github.com/CodeWizardPixel/IT_Lab3)',
+                    help='идентификатор приложения в HTTP User-Agent')
     ap.add_argument('--max-area', type=float, default=3000,
                     help='наибольшая допустимая площадь границы, км² (защита от выбора области вместо города)')
     ap.add_argument('--from-grid', default=None, help='готовый GeoJSON, без запросов к OSM')
@@ -132,6 +134,7 @@ def main():
     if not a.place:
         ap.error('Укажите город или --from-grid')
     ox.settings.use_cache = True
+    ox.settings.http_user_agent = a.user_agent
     ox.settings.log_console = True
     ox.settings.cache_folder = 'cache'
     ox.settings.requests_timeout = a.timeout
