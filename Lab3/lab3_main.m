@@ -118,21 +118,21 @@ p = struct('isd', res.ISD(2), 'fc', L.fDL, 'pBS', L.pBS, ...
            'load', V.etaDL, 'layers', nLayers, ...
            'thrMax', L.thrMaxDL, 'nUE', 4000, 'seed', 1);
 
-[sinr, se, c] = sim_dl(p);
+[sinrDL, se, c] = sim_dl(p);
 p.load = 1;
 [sinrF, seF, cF] = sim_dl(p);
 assert(isequal(c,cF), 'Сравниваемые реализации не совпадают.');
 
-medianSINR = median(sinr(c));
+medianSINR = median(sinrDL(c));
 medianSINRFull = median(sinrF(cF));
 meanSE = mean(se(c));
 meanSEFull = mean(seF(cF));
 p5SE = quantile5(se(c));
 p5SEFull = quantile5(seF(cF));
 
-belowSINR = 100*mean(sinr(c) < dl.sinr);
+belowSINR = 100*mean(sinrDL(c) < dl.sinr);
 belowSINRFull = 100*mean(sinrF(cF) < dl.sinr);
-marginSim = median(sinr(c) - sinrF(c));
+marginSim = median(sinrDL(c) - sinrF(c));
 marginAnalytic = -10*log10(1 - V.etaDL);
 
 fprintf('\n5. Системное моделирование, %d абонентов\n', p.nUE);
@@ -149,7 +149,7 @@ fprintf('Запас на помехи: модель %.2f дБ, формула (7
 
 fig5 = figure('Name', 'График 5', 'Visible', 'on');
 subplot(1,2,1);
-cdfplot_(sinr(c)); hold on;
+cdfplot_(sinrDL(c)); hold on;
 cdfplot_(sinrF(cF));
 xlabel('SINR, дБ');
 legend('Нагрузка варианта', 'Полная нагрузка', 'Location', 'best');
@@ -452,7 +452,8 @@ else
     gainUE = 10*log10(L.nUErx/2)-L.lossUE;
 
     % Запись PNG без зависимости от возможности сделать снимок Site Viewer.
-    pd = sinr(txs,pm,'ReceiverNoisePower',noiseWide, ...
+    pd = feval('sinr',txs,pm,'Map','none', ...
+        'ReceiverNoisePower',noiseWide, ...
         'ReceiverGain',gainUE,'MaxRange',1.5*isd,'Resolution',60);
     fig7 = figure('Name','График 7','Visible','on');
     ax7 = geoaxes(fig7);
@@ -475,7 +476,7 @@ else
     try
         viewer = siteviewer('Basemap','openstreetmap');
         show(txs,'Map',viewer);
-        sinr(txs,pm,'Map',viewer,'ReceiverNoisePower',noiseWide, ...
+        feval('sinr',txs,pm,'Map',viewer,'ReceiverNoisePower',noiseWide, ...
             'ReceiverGain',gainUE,'MaxRange',1.5*isd,'Resolution',60);
     catch ME
         fprintf('Site Viewer недоступен: %s\n',ME.message);
