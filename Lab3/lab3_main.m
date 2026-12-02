@@ -468,17 +468,141 @@ exportgraphics(fig7,fullfile(plotDir,'grafik_7.png'),'Resolution',300);
 fprintf('График 7: %d сайтов, %d точек; медиана SINR %.2f дБ; выше порога %.1f %%\n', ...
     size(xy,1),numel(sinrMapCI),median(sinrMapCI),100*mean(sinrMapCI>=dl.sinr));
 
-% Site Viewer показывает положение сайтов; карта SINR уже построена выше.
+% При данных высотах UMa NLOS совпадает с формулой close-in.
+% Сравнение проводится для одинаковых точек, мощности и диаграмм секторов.
+fprintf('Разница UMa NLOS и close-in: макс. |P_rx| %.6g дБ, макс. |SINR| %.6g дБ\n', ...
+    max(abs(rx(:)-rxCI(:))), max(abs(sinrMap(:)-sinrMapCI(:))));
+
+% Проверка MATLAB-объекта close-in и показ семи сайтов в Site Viewer.
+% Карты 6 и 7 содержат 21 сектор по TR 36.814; txsite ниже нужен
+% только для вычисления потерь. Без направленных антенн sinr(txs)
+% не эквивалентен нашей секторной модели.
 if exist('txsite','file') == 2 && exist('siteviewer','file') == 2
     try
-        txs = txsite('Latitude',lats,'Longitude',lons, ...
+        txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
             'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9, ...
             'TransmitterPower',10^((L.pBS-30)/10));
-        viewer = siteviewer('Basemap','openstreetmap');
+        pmCI = propagationModel('close-in','ReferenceDistance',d0, ...
+            'PathLossExponent',alpha,'Sigma',0);
+        rxsTest = rxsite('Latitude',lat(1),'Longitude',lon(1), ...
+            'AntennaHeight',hUE);
+        plTest = pathloss(pmCI,rxsTest,txs(1),'Map','none');
+        fprintf('Проверка propagationModel(close-in): потери %.2f дБ\n',plTest);
+        viewer = siteviewer('Basemap','openstreetmap','Terrain','none');
         show(txs,'Map',viewer);
     catch ME
-        fprintf('Не удалось открыть Site Viewer: %s\n',ME.message);
+        fprintf('Проверка MATLAB close-in / Site Viewer не выполнена: %s\n',ME.message);
     end
+else
+    fprintf('Для Site Viewer необходимы функции txsite и siteviewer.\n');
+end
+
+%% 7.3 Карта по модели Лонгли-Райса с учетом рельефа
+% Геоданные MathWorks GMTED2010 требуют подключения к интернету.
+% Диапазон расстояний модели 1-2000 км; для данного квартала она
+% используется только как качественная проверка влияния рельефа.
+if exist('txsite','file') == 2 && exist('pathloss','file') == 2
+    try
+        if ~exist('txs','var')
+            txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
+                'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9, ...
+                'TransmitterPower',10^((L.pBS-30)/10));
+        end
+        rxs = rxsite('Latitude',lat(:)','Longitude',lon(:)', ...
+            'AntennaHeight',hUE);
+        pmLR = propagationModel('longley-rice');
+        rxLR = -inf(size(rx));
+        j = 0;
+        for site = 1:numel(txs)
+            plL = pathloss(pmLR,rxs,txs(site),'Map','gmted2010');
+            if iscell(plL)
+                plL = cellfun(@(v) min(v(:)),plL(:));
+            end
+            plL = plL(:);
+            d = hypot(gx(:)-xy(site,1),gy(:)-xy(site,2));
+            az = atan2d(gy(:)-xy(site,2),gx(:)-xy(site,1));
+            th = atand((hBS-hUE)./max(d,10));
+            for azSector = [30 150 270]
+                j = j+1;
+                phi = mod(az-azSector+180,360)-180;
+                rxLR(:,j) = pRB+sector_gain(phi,th,tilt,p.gInt)-plL;
+            end
+        end
+        [bestLR,~] = max(rxLR,[],2);
+        signalLR = 10.^(bestLR/10);
+        interferenceLR = V.etaDL*(sum(10.^(rxLR/10),2)-signalLR);
+        sinrLR = bestLR+p.bf-10*log10(max(interferenceLR,0)+noiseMw);
+        okLR = isfinite(sinrLR);
+        if any(okLR)
+            figLR = figure('Name','Лонгли-Райс','Visible','on');
+            axLR = geoaxes(figLR);
+            geoscatter(axLR,lat(okLR),lon(okLR),8,sinrLR(okLR),'filled');
+            hold(axLR,'on');
+            geoscatter(axLR,lats,lons,40,'k','^','filled');
+            try, geobasemap(axLR,'streets'); catch, geobasemap(axLR,'none'); end
+            colorbar(axLR);
+            title(axLR,'SINR DL, Лонгли-Райс, дБ');
+            drawnow;
+            exportgraphics(figLR,fullfile(plotDir,'grafik_7_longley_rice.png'),'Resolution',300);
+            fprintf('Лонгли-Райс: %d точек; медиана SINR %.2f дБ; медиана изменения относительно UMa %.2f дБ\n', ...
+                nnz(okLR),median(sinrLR(okLR)),median(sinrLR(okLR)-sinrMap(okLR)));
+        else
+            fprintf('Лонгли-Райс: нет точек с рассчитанным SINR.\n');
+        end
+    catch ME
+        fprintf('Лонгли-Райс не рассчитан: %s\n',ME.message);
+    end
+else
+    fprintf('Лонгли-Райс пропущен: недоступен RF Propagation Toolbox / Antenna Toolbox.\n');
+end
+
+%% 7.4 Трассировка лучей по зданиям OSM для роли C
+% Экспортируйте квартал около Zero KM из OpenStreetMap в файл
+% Lab3/pokhara_quarter.osm. Без файла результаты не подменяются оценкой.
+osmFile = fullfile(plotDir,'pokhara_quarter.osm');
+if exist(osmFile,'file') == 2 && exist('txsite','file') == 2
+    try
+        rtViewer = siteviewer('Basemap','openstreetmap', ...
+            'Buildings',osmFile,'Terrain','none');
+        pmRT = propagationModel('raytracing','MaxNumReflections',2);
+        [xq,yq] = meshgrid(-120:20:120);
+        latQ = lat0+yq(:)/111320;
+        lonQ = lon0+xq(:)/(111320*cosd(lat0));
+        rxQ = rxsite('Latitude',latQ','Longitude',lonQ', ...
+            'AntennaHeight',hUE);
+        [~,siteQ] = min(hypot(xy(:,1),xy(:,2)));
+        if ~exist('txs','var')
+            txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
+                'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9);
+        end
+        plRT = pathloss(pmRT,rxQ,txs(siteQ),'Map',rtViewer);
+        if iscell(plRT)
+            plRT = cellfun(@(v) min([v(:); Inf]),plRT(:));
+        end
+        plRT = plRT(:);
+        dQ = hypot(xq(:)-xy(siteQ,1),yq(:)-xy(siteQ,2));
+        plUMaQ = pl_uma(dQ,L.fDL,hBS,hUE);
+        goodQ = isfinite(plRT);
+        if any(goodQ)
+            figRT = figure('Name','Трассировка лучей','Visible','on');
+            axRT = geoaxes(figRT);
+            geoscatter(axRT,latQ(goodQ),lonQ(goodQ),20, ...
+                plRT(goodQ)-plUMaQ(goodQ),'filled');
+            try, geobasemap(axRT,'streets'); catch, geobasemap(axRT,'none'); end
+            colorbar(axRT);
+            title(axRT,'Разность потерь: лучи минус UMa NLOS, дБ');
+            drawnow;
+            exportgraphics(figRT,fullfile(plotDir,'grafik_7_raytracing.png'),'Resolution',300);
+            fprintf('Трассировка OSM: %d из %d точек; медиана разности потерь %.2f дБ\n', ...
+                nnz(goodQ),numel(goodQ),median(plRT(goodQ)-plUMaQ(goodQ)));
+        else
+            fprintf('Трассировка OSM: лучи до выбранных точек не найдены.\n');
+        end
+    catch ME
+        fprintf('Трассировка OSM не выполнена: %s\n',ME.message);
+    end
+else
+    fprintf('Трассировка OSM пропущена: нужен файл %s и Antenna Toolbox.\n',osmFile);
 end
 
 %% вспомогательные функции
