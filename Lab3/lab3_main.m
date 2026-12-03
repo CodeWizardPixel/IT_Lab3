@@ -527,6 +527,14 @@ fprintf('График 7: %d сайтов, %d точек; медиана SINR %.2
 fprintf('Разница UMa NLOS и close-in: макс. |P_rx| %.6g дБ, макс. |SINR| %.6g дБ\n', ...
     max(abs(rx(:)-rxCI(:))), max(abs(sinrMap(:)-sinrMapCI(:))));
 
+% PNG уже сохранены: закрываем географические окна перед тяжёлым Site Viewer.
+if runSiteViewerCoverage
+    close(fig6power);
+    close(fig6);
+    close(fig7power);
+    close(fig7);
+end
+
 % Штатный sinr рассчитывает помехи от всех передатчиков, без нагрузки 50 %.
 % Для количественного сравнения при 50 % используются карты своей модели.
 lats = lat0+xy(:,2)/111320;
