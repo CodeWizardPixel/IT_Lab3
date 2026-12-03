@@ -603,11 +603,11 @@ end
 % используется только как качественная проверка влияния рельефа.
 if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
     try
-        if ~exist('txs','var')
-            txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
-                'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9, ...
-                'TransmitterPower',10^((L.pBS-30)/10));
-        end
+        % Всегда создаём станции текущей сети, не используем старые txs.
+        txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
+            'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9, ...
+            'TransmitterPower',10^((L.pBS-30)/10));
+        assert(numel(txs) == size(xy,1), 'Число сайтов не совпадает с сеткой.');
         rxs = rxsite('Latitude',lat(:)','Longitude',lon(:)', ...
             'AntennaHeight',hUE);
         pmLR = propagationModel('longley-rice');
@@ -704,10 +704,9 @@ if isfile(osmFile) && ~isempty(which('txsite')) && ...
         rxQ = rxsite('Latitude',latQ','Longitude',lonQ', ...
             'AntennaHeight',hUE);
         [~,siteQ] = min(hypot(xy(:,1),xy(:,2)));
-        if ~exist('txs','var')
-            txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
-                'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9);
-        end
+        txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
+            'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9);
+        assert(numel(txs) == size(xy,1), 'Число сайтов не совпадает с сеткой.');
         plRT = pathloss(pmRT,rxQ,txs(siteQ),'Map',rtViewer);
         if iscell(plRT)
             plRT = cellfun(@(v) min([v(:); Inf]),plRT(:));
