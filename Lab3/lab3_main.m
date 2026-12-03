@@ -208,56 +208,6 @@ fprintf('Пропускная способность сайта DL: %.1f (пол
 fprintf('Оценка UL по таблице 10 (SE %.3f): сота %.1f, сайт %.1f Мбит/с\n', ...
         seULRef, capCellUL, 3*capCellUL);
 
-%% 5.5 Только роль B: LTE FDD и TDD в диапазоне 2600 МГц (методичка п. 5.5)
-S   = [];                         % площади классов, км^2 (табл. «Площади классов местности»)
-rAb = [];                         % нагрузка абонента в ЧНН, Мбит/с (часть 6)
-if strcmpi(L.tech, 'LTE') && numel(S) == 4 && isscalar(rAb) && rAb > 0
-names = {'FDD 10+10 МГц', 'TDD 20 МГц, конф. 1', 'TDD 20 МГц, конф. 2'};
-Rk = zeros(3, 4); nS = zeros(3, 4); maplK = zeros(3, 4); cap = zeros(3, 2);
-for i = 1:3
-    Lb = struct('tech', 'LTE', 'scs', 15, 'nTx', 2, 'nElem', 16, 'pUE', 23, 'nUErx', 2, ...
-                'nfBS', 5, 'nfUE', 7, 'lossBS', 3, 'lossUE', 1, 'thrMaxDL', 4.4, 'thrMaxUL', 2.0);
-    if i == 1      % B7: UL 2500-2570, DL 2620-2690 МГц (TS 36.101, табл. 5.5-1)
-        Lb.duplex = 'FDD'; Lb.fDL = 2.655; Lb.fUL = 2.535; Lb.bw = 10; Lb.nRB = 50;
-    else           % B38: 2570-2620 МГц
-        Lb.duplex = 'TDD'; Lb.fDL = 2.595; Lb.fUL = 2.595; Lb.bw = 20; Lb.nRB = 100;
-        Lb.cfg = i - 1; Lb.ssf = 7;
-    end
-    Lb.pBS = 46 + 10*log10(Lb.bw/10);
-    [fd, fu] = frame_fraction(Lb);
-    dlB = link_budget(Lb, 'DL', V.rDL, Lb.nRB, imDL);
-    ulB = ul_best_nrb(Lb, V.rUL, imUL);
-    for k = 1:4
-        mDL = margin_mix(Lb.fDL, pHL(k), C(k).sf, V.pEdge, C(k).indoor);
-        mUL = margin_mix(Lb.fUL, pHL(k), C(k).sf, V.pEdge, C(k).indoor);
-        [maplK(i, k), lim] = min([dlB.hw - mDL, ulB.hw - mUL]);
-        f = [Lb.fDL Lb.fUL];
-        Rk(i, k) = cell_range(C(k), maplK(i, k), f(lim));
-        nS(i, k) = ceil(S(k)*1e6/site_area(Rk(i, k)));
-    end
-    cap(i, :) = [1.69*Lb.nRB*180e3*fd*(1 - overhead('LTE', 'DL')), ...
-                 0.735*Lb.nRB*180e3*fu*(1 - overhead('LTE', 'UL'))]/1e6;   % TR 25.912, ISD 500 м
-    fprintf('%s: доли %.3f/%.3f, бюджет DL %.1f, UL %.1f дБ (N_RB %d)\n', names{i}, fd, fu, dlB.hw, ulB.hw, ulB.nRB);
-    fprintf('   МДП %s дБ, R %s м, сайтов %s (всего %d)\n', mat2str(round(10*maplK(i, :))/10), ...
-            mat2str(round(Rk(i, :))), mat2str(nS(i, :)), sum(nS(i, :)));
-    fprintf('   соты DL/UL %.1f/%.1f Мбит/с, сайта %.1f/%.1f; абонентов сети %.0f тыс.\n', cap(i, :), 3*cap(i, :), ...
-            0.7*3*cap(i, 1)*sum(nS(i, :))/rAb/1e3);
-end
-fig9 = figure('Name', 'График 9', 'Visible', 'on');
-subplot(1, 2, 1); bar(Rk'); ylabel('Радиус соты, м'); grid on;
-set(gca, 'XTickLabel', {C.name}); legend(names, 'Location', 'northwest');
-subplot(1, 2, 2); bar(nS'); ylabel('Число сайтов по покрытию'); grid on; set(gca, 'XTickLabel', {C.name});
-drawnow;
-exportgraphics(fig9, fullfile(plotDir, 'grafik_9.png'), 'Resolution', 300);
-fig10 = figure('Name', 'График 10', 'Visible', 'on');
-bar(cap); set(gca, 'XTickLabel', names); ylabel('Пропускная способность соты, Мбит/с');
-legend('DL', 'UL'); grid on;
-drawnow;
-exportgraphics(fig10, fullfile(plotDir, 'grafik_10.png'), 'Resolution', 300);
-else
-    fprintf('Пункт 5.5 пропущен: он предназначен только для роли B.\n');
-end
-
 %% 6. Модель трафика и емкость сети
 % Площади и население по сетке region_osm.py, табл. 17 методички.
 gridFile = fullfile(plotDir,'..','pokhara_grid.csv');
@@ -449,6 +399,8 @@ sinrMap = best+p.bf-10*log10(max(interferenceMw,0)+noiseMw);
 powerMap = best+p.bf;
 lat = lat0+gy(:)/111320;
 lon = lon0+gx(:)./(111320*cosd(lat0));
+powerLimits = [-125 -45];
+sinrLimits = [-5 25];
 
 fig6power = figure('Name','Мощность DL UMa','Visible','on');
 ax6power = geoaxes(fig6power);
@@ -457,6 +409,8 @@ geoscatter(ax6power,lat,lon,8,powerMap,'filled','MarkerFaceAlpha',0.55);
 hold(ax6power,'on');
 geoscatter(ax6power,lat0+xy(:,2)/111320, ...
     lon0+xy(:,1)/(111320*cosd(lat0)),40,'k','^','filled');
+geolimits(ax6power,[min(lat) max(lat)],[min(lon) max(lon)]);
+clim(ax6power,powerLimits);
 colorbar(ax6power);
 ax6power.Toolbar.Visible = 'off';
 title(ax6power,'Мощность лучшего сектора DL, дБм/RB');
@@ -474,7 +428,8 @@ geoscatter(map6,lat,lon,8,sinrMap,'filled','MarkerFaceAlpha',0.55);
 hold(map6,'on');
 geoscatter(map6,lat0+xy(:,2)/111320, ...
     lon0+xy(:,1)/(111320*cosd(lat0)),40,'k','^','filled');
-clim(map6,[-5 25]);
+geolimits(map6,[min(lat) max(lat)],[min(lon) max(lon)]);
+clim(map6,sinrLimits);
 colorbar(map6);
 map6.Toolbar.Visible = 'off';
 title(map6,'SINR DL, дБ');
@@ -528,6 +483,8 @@ geoscatter(ax7power,lat,lon,8,powerMapCI,'filled','MarkerFaceAlpha',0.55);
 hold(ax7power,'on');
 geoscatter(ax7power,lat0+xy(:,2)/111320, ...
     lon0+xy(:,1)/(111320*cosd(lat0)),40,'k','^','filled');
+geolimits(ax7power,[min(lat) max(lat)],[min(lon) max(lon)]);
+clim(ax7power,powerLimits);
 colorbar(ax7power);
 ax7power.Toolbar.Visible = 'off';
 title(ax7power,'Мощность лучшего сектора DL, close-in, дБм/RB');
@@ -546,7 +503,8 @@ hold(ax7,'on');
 lats = lat0+xy(:,2)/111320;
 lons = lon0+xy(:,1)/(111320*cosd(lat0));
 geoscatter(ax7,lats,lons,40,'k','^','filled');
-clim(ax7,[-5 25]);
+geolimits(ax7,[min(lat) max(lat)],[min(lon) max(lon)]);
+clim(ax7,sinrLimits);
 colorbar(ax7);
 ax7.Toolbar.Visible = 'off';
 title(ax7,'SINR DL, close-in, дБ');
@@ -560,88 +518,44 @@ fprintf('График 7: %d сайтов, %d точек; медиана SINR %.2
 fprintf('Разница UMa NLOS и close-in: макс. |P_rx| %.6g дБ, макс. |SINR| %.6g дБ\n', ...
     max(abs(rx(:)-rxCI(:))), max(abs(sinrMap(:)-sinrMapCI(:))));
 
-% Site Viewer: 183 сектора на 61 сайте. При отсутствии Phased Array
-% System Toolbox выводятся значения собственной секторной модели.
+% Штатный Site Viewer выполняет отдельную проверку при полной загрузке помех.
+% Для количественного сравнения при 50 % используются карты ниже и в п. 7.1.
 lats = lat0+xy(:,2)/111320;
 lons = lon0+xy(:,1)/(111320*cosd(lat0));
-nativeSiteViewer = false;
 if ~isempty(which('txsite')) && ~isempty(which('siteviewer')) && ...
-        ~isempty(which('propagationModel'))
+        ~isempty(which('phased.URA')) && ~isempty(which('coverage')) && ...
+        ~isempty(which('sinr')) && ~isempty(which('propagationModel'))
     try
-        txs = txsite('Latitude',lats(:)','Longitude',lons(:)', ...
-            'AntennaHeight',hBS,'TransmitterFrequency',L.fDL*1e9, ...
-            'TransmitterPower',10^((L.pBS-30)/10));
+        lambda = 3e8/(L.fDL*1e9);
+        antennaSector = phased.URA('Size',[8 8], ...
+            'ElementSpacing',[lambda/2 lambda/2]);
+        nSites = numel(lats);
+        sectorAngles = [repmat([30 150 -90],1,nSites); ...
+            -tilt*ones(1,3*nSites)];
+        txsSector = txsite('Latitude',repelem(lats(:)',3), ...
+            'Longitude',repelem(lons(:)',3),'AntennaHeight',hBS, ...
+            'Antenna',antennaSector,'AntennaAngle',sectorAngles, ...
+            'TransmitterFrequency',L.fDL*1e9, ...
+            'TransmitterPower',10^((pRB-30)/10));
         pmCI = propagationModel('close-in','ReferenceDistance',d0, ...
             'PathLossExponent',alpha,'Sigma',1e-6);
-        rxsTest = rxsite('Latitude',lat(1),'Longitude',lon(1), ...
-            'AntennaHeight',hUE);
-        plTest = pathloss(pmCI,rxsTest,txs(1),'Map','none');
-        fprintf('Проверка propagationModel(close-in): потери %.2f дБ\n',plTest);
-
-        if ~isempty(which('phased.URA')) && ...
-                ~isempty(which('coverage')) && ~isempty(which('sinr'))
-            try
-                lambda = 3e8/(L.fDL*1e9);
-                antennaSector = phased.URA('Size',[8 8], ...
-                    'ElementSpacing',[lambda/2 lambda/2]);
-                nSites = numel(lats);
-                sectorLat = repelem(lats(:)',3);
-                sectorLon = repelem(lons(:)',3);
-                sectorAngles = [repmat([30 150 -90],1,nSites); ...
-                    -tilt*ones(1,3*nSites)];
-                txsSector = txsite('Latitude',sectorLat, ...
-                    'Longitude',sectorLon,'AntennaHeight',hBS, ...
-                    'Antenna',antennaSector,'AntennaAngle',sectorAngles, ...
-                    'TransmitterFrequency',L.fDL*1e9, ...
-                    'TransmitterPower',10^((pRB-30)/10));
-                mapRange = max(hypot(gx(:),gy(:)));
-                mapResolution = max(70,2*mapStep);
-                viewerP = siteviewer('Basemap','openstreetmap','Terrain','none');
-                pdNativeP = coverage(txsSector,pmCI,'Map',viewerP, ...
-                    'SignalStrengths',-110:10:-50, ...
-                    'ReceiverAntennaHeight',hUE, ...
-                    'MaxRange',mapRange,'Resolution',mapResolution);
-                plot(pdNativeP,'Map',viewerP,'Type','power','MarkerSize',5);
-                save_propagation_png(pdNativeP, ...
-                    fullfile(plotDir,'siteviewer_closein_power.png'), ...
-                    lats,lons,'Мощность DL, close-in, дБм');
-                viewerS = siteviewer('Basemap','openstreetmap','Terrain','none');
-                pdNativeS = sinr(txsSector,pmCI,'Map',viewerS, ...
-                    'ReceiverNoisePower',10*log10(noiseMw), ...
-                    'ReceiverAntennaHeight',hUE, ...
-                    'MaxRange',mapRange,'Resolution',mapResolution);
-                plot(pdNativeS,'Map',viewerS,'Type','sinr','MarkerSize',5);
-                save_propagation_png(pdNativeS, ...
-                    fullfile(plotDir,'siteviewer_closein_sinr.png'), ...
-                    lats,lons,'SINR DL, close-in, дБ');
-                nativeSiteViewer = true;
-                fprintf('Site Viewer: coverage и sinr по phased.URA (полная нагрузка помех).\n');
-            catch ME
-                fprintf('Site Viewer coverage/sinr недоступны: %s\n',ME.message);
-            end
-        end
-
-        if ~nativeSiteViewer && ~isempty(which('propagationData'))
-            viewerP = siteviewer('Basemap','openstreetmap','Terrain','none');
-            pdPower = propagationData(lat,lon,'Power',powerMapCI);
-            plot(pdPower,'Map',viewerP,'Type','power','MarkerSize',5);
-            save_propagation_png(pdPower, ...
-                fullfile(plotDir,'siteviewer_closein_power.png'), ...
-                lats,lons,'Мощность DL, close-in, дБм');
-            viewerS = siteviewer('Basemap','openstreetmap','Terrain','none');
-            pdSINR = propagationData(lat,lon,'SINR',sinrMapCI);
-            plot(pdSINR,'Map',viewerS,'Type','sinr','MarkerSize',5);
-            show(txs,'Map',viewerS);
-            save_propagation_png(pdSINR, ...
-                fullfile(plotDir,'siteviewer_closein_sinr.png'), ...
-                lats,lons,'SINR DL, close-in, дБ');
-            fprintf('Site Viewer: мощность и SINR из секторной модели MATLAB.\n');
-        end
+        mapRange = max(hypot(gx(:),gy(:)));
+        mapResolution = max(70,2*mapStep);
+        viewerCI = siteviewer('Basemap','openstreetmap','Terrain','none');
+        coverage(txsSector,pmCI,'Map',viewerCI, ...
+            'SignalStrengths',-120:10:-40, ...
+            'ReceiverAntennaHeight',hUE, ...
+            'MaxRange',mapRange,'Resolution',mapResolution);
+        sinr(txsSector,pmCI,'Map',viewerCI, ...
+            'ReceiverNoisePower',10*log10(noiseMw), ...
+            'ReceiverAntennaHeight',hUE, ...
+            'MaxRange',mapRange,'Resolution',mapResolution);
+        fprintf('Site Viewer close-in: штатные coverage/sinr выполнены при 100%% помех.\n');
     catch ME
-        fprintf('Site Viewer close-in не выполнен: %s\n',ME.message);
+        fprintf('Site Viewer close-in недоступен: %s\n',ME.message);
     end
 else
-    fprintf('Site Viewer недоступен; карты сохранены в PNG.\n');
+    fprintf('Site Viewer close-in пропущен: отсутствует необходимый пакет.\n');
 end
 
 %% 7.3 Карта по модели Лонгли-Райса с учетом рельефа
@@ -688,7 +602,9 @@ if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
             hold(axLRpower,'on');
             geoscatter(axLRpower,lats,lons,40,'k','^','filled');
             try, geobasemap(axLRpower,'streets'); catch, geobasemap(axLRpower,'none'); end
-            colorbar(axLRpower);
+            geolimits(axLRpower,[min(lat) max(lat)],[min(lon) max(lon)]);
+clim(axLRpower,powerLimits);
+colorbar(axLRpower);
             axLRpower.Toolbar.Visible = 'off';
             title(axLRpower,'Мощность лучшего сектора DL, Лонгли-Райс, дБм/RB');
             drawnow;
@@ -701,7 +617,9 @@ if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
             hold(axLR,'on');
             geoscatter(axLR,lats,lons,40,'k','^','filled');
             try, geobasemap(axLR,'streets'); catch, geobasemap(axLR,'none'); end
-            colorbar(axLR);
+            geolimits(axLR,[min(lat) max(lat)],[min(lon) max(lon)]);
+clim(axLR,sinrLimits);
+colorbar(axLR);
             axLR.Toolbar.Visible = 'off';
             title(axLR,'SINR DL, Лонгли-Райс, дБ');
             drawnow;
@@ -709,55 +627,7 @@ if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
             fprintf('Лонгли-Райс: %d точек; медиана SINR %.2f дБ; медиана изменения относительно UMa %.2f дБ\n', ...
                 nnz(okLR),median(sinrLR(okLR)),median(sinrLR(okLR)-sinrMap(okLR)));
 
-            if ~isempty(which('siteviewer'))
-                nativeLR = false;
-                if nativeSiteViewer && exist('txsSector','var')
-                    try
-                        viewerLP = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
-                        pdNativeLP = coverage(txsSector,pmLR,'Map',viewerLP, ...
-                            'SignalStrengths',-110:10:-50, ...
-                            'ReceiverAntennaHeight',hUE, ...
-                            'MaxRange',mapRange,'Resolution',mapResolution);
-                        plot(pdNativeLP,'Map',viewerLP,'Type','power','MarkerSize',5);
-                        save_propagation_png(pdNativeLP, ...
-                            fullfile(plotDir,'siteviewer_longley_rice_power.png'), ...
-                            lats,lons,'Мощность DL, Лонгли-Райс, дБм');
-                        viewerLS = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
-                        pdNativeLS = sinr(txsSector,pmLR,'Map',viewerLS, ...
-                            'ReceiverNoisePower',10*log10(noiseMw), ...
-                            'ReceiverAntennaHeight',hUE, ...
-                            'MaxRange',mapRange,'Resolution',mapResolution);
-                        plot(pdNativeLS,'Map',viewerLS,'Type','sinr','MarkerSize',5);
-                        save_propagation_png(pdNativeLS, ...
-                            fullfile(plotDir,'siteviewer_longley_rice_sinr.png'), ...
-                            lats,lons,'SINR DL, Лонгли-Райс, дБ');
-                        nativeLR = true;
-                    catch ME
-                        fprintf('Site Viewer Longley-Rice coverage/sinr: %s\n',ME.message);
-                    end
-                end
-                if ~nativeLR && ~isempty(which('propagationData'))
-                    try
-                        viewerLP = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
-                        pdLRPower = propagationData(lat(okLR),lon(okLR), ...
-                            'Power',powerMapLR(okLR));
-                        plot(pdLRPower,'Map',viewerLP,'Type','power','MarkerSize',5);
-                        save_propagation_png(pdLRPower, ...
-                            fullfile(plotDir,'siteviewer_longley_rice_power.png'), ...
-                            lats,lons,'Мощность DL, Лонгли-Райс, дБм');
-                        viewerLS = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
-                        pdLRSINR = propagationData(lat(okLR),lon(okLR), ...
-                            'SINR',sinrLR(okLR));
-                        plot(pdLRSINR,'Map',viewerLS,'Type','sinr','MarkerSize',5);
-                        save_propagation_png(pdLRSINR, ...
-                            fullfile(plotDir,'siteviewer_longley_rice_sinr.png'), ...
-                            lats,lons,'SINR DL, Лонгли-Райс, дБ');
-                        fprintf('Site Viewer Longley-Rice: карты секторной модели MATLAB.\n');
-                    catch ME
-                        fprintf('Site Viewer Longley-Rice не выполнен: %s\n',ME.message);
-                    end
-                end
-            end
+            fprintf('Лонгли-Райс: штатный pathloss, рельеф GMTED2010, помехи 50%%.\n');
         else
             fprintf('Лонгли-Райс: нет точек с рассчитанным SINR.\n');
         end
@@ -769,13 +639,18 @@ else
 end
 
 %% 7.4 Трассировка лучей по зданиям OSM для роли C
-% Экспортируйте квартал около Zero KM из OpenStreetMap в файл
-% Lab3/pokhara_quarter.osm. Без файла результаты не подменяются оценкой.
 osmFile = fullfile(plotDir,'pokhara_quarter.osm');
 if ~isfile(osmFile)
     osmAtRoot = fullfile(plotDir,'..','pokhara_quarter.osm');
     if isfile(osmAtRoot)
         osmFile = osmAtRoot;
+    end
+end
+if isfile(osmFile)
+    try
+        export_osm_3d(osmFile,lat0,lon0,plotDir);
+    catch ME
+        fprintf('3D-модель OSM не построена: %s\n',ME.message);
     end
 end
 if isfile(osmFile) && ~isempty(which('txsite')) && ...
@@ -834,32 +709,92 @@ else
 end
 
 %% вспомогательные функции
-function save_propagation_png(pd,filename,siteLat,siteLon,caption)
-% Экспорт значений propagationData, без захвата экрана Site Viewer.
-try
-    [v,lat,lon] = getDataVariable(pd);
-    valid = isfinite(v) & isfinite(lat) & isfinite(lon);
-    if ~any(valid)
-        fprintf('Карта не сохранена: нет конечных значений для %s\n',filename);
-        return;
-    end
-    fig = figure('Name',caption,'Visible','on');
-    ax = geoaxes(fig);
-    try, geobasemap(ax,'streets'); catch, geobasemap(ax,'none'); end
-    geoscatter(ax,lat(valid),lon(valid),8,v(valid),'filled');
-    hold(ax,'on');
-    geoscatter(ax,siteLat(:),siteLon(:),40,'k','^','filled');
-    colorbar(ax);
-    ax.Toolbar.Visible = 'off';
-    title(ax,caption);
-    drawnow;
-    exportgraphics(fig,filename,'Resolution',300);
-    close(fig);
-    fprintf('Карта из propagationData сохранена: %s\n',filename);
-catch ME
-    if exist('fig','var') && isgraphics(fig), close(fig); end
-    fprintf('Карта из propagationData не сохранена: %s\n',ME.message);
+function export_osm_3d(osmFile,lat0,lon0,plotDir)
+% Высоты из OSM (height, building:levels), при отсутствии данных 9 м.
+doc = xmlread(osmFile);
+nodes = doc.getElementsByTagName('node');
+coords = containers.Map('KeyType','char','ValueType','any');
+for i = 0:nodes.getLength-1
+    node = nodes.item(i);
+    la = str2double(char(node.getAttribute('lat')));
+    lo = str2double(char(node.getAttribute('lon')));
+    coords(char(node.getAttribute('id'))) = ...
+        [(lo-lon0)*111320*cosd(lat0),(la-lat0)*111320];
 end
+ways = doc.getElementsByTagName('way');
+fig = figure('Name','3D OSM Zero KM','Visible','on');
+ax = axes(fig);
+hold(ax,'on');
+nBuildings = 0;
+maxHeight = 0;
+for i = 0:ways.getLength-1
+    way = ways.item(i);
+    tags = way.getElementsByTagName('tag');
+    building = false;
+    height = NaN;
+    levels = NaN;
+    for j = 0:tags.getLength-1
+        tag = tags.item(j);
+        key = char(tag.getAttribute('k'));
+        val = char(tag.getAttribute('v'));
+        if strcmp(key,'building')
+            building = ~strcmp(val,'no');
+        elseif strcmp(key,'height') || strcmp(key,'building:levels')
+            number = regexp(val,'\d+(\.\d+)?','match','once');
+            if ~isempty(number)
+                if strcmp(key,'height')
+                    height = str2double(number);
+                else
+                    levels = str2double(number);
+                end
+            end
+        end
+    end
+    if ~building, continue; end
+    refs = way.getElementsByTagName('nd');
+    points = zeros(refs.getLength,2);
+    count = 0;
+    for j = 0:refs.getLength-1
+        ref = char(refs.item(j).getAttribute('ref'));
+        if isKey(coords,ref)
+            count = count+1;
+            points(count,:) = coords(ref);
+        end
+    end
+    if count < 4, continue; end
+    points = points(1:count,:);
+    if all(points(1,:) == points(end,:)), points(end,:) = []; end
+    if size(points,1) < 3 || ~any(all(abs(points) <= 150,2))
+        continue;
+    end
+    if ~isfinite(height), height = 3*levels; end
+    if ~isfinite(height) || height <= 0, height = 9; end
+    height = min(height,100);
+    x = points(:,1)';
+    y = points(:,2)';
+    fill3(ax,x,y,height*ones(size(x)),[0.8 0.8 0.8]);
+    x = [x x(1)]; y = [y y(1)];
+    for j = 1:numel(x)-1
+        fill3(ax,[x(j) x(j+1) x(j+1) x(j)], ...
+            [y(j) y(j+1) y(j+1) y(j)], ...
+            [0 0 height height],[0.8 0.8 0.8]);
+    end
+    maxHeight = max(maxHeight,height);
+    nBuildings = nBuildings+1;
+end
+if nBuildings == 0
+    close(fig);
+    error('В OSM нет зданий в выбранном квартале.');
+end
+axis(ax,'equal');
+xlim(ax,[-150 150]); ylim(ax,[-150 150]);
+zlim(ax,[0 max(30,maxHeight)]);
+view(ax,35,30);
+xlabel(ax,'Восток, м'); ylabel(ax,'Север, м'); zlabel(ax,'Высота, м');
+title(ax,'3D-модель зданий OSM, Zero KM');
+drawnow;
+exportgraphics(fig,fullfile(plotDir,'grafik_7_osm_3d.png'),'Resolution',300);
+fprintf('3D-модель OSM: %d зданий, файл grafik_7_osm_3d.png\n',nBuildings);
 end
 
 function gap = dl_budget_gap(rate, L, imDL, hwUL)
