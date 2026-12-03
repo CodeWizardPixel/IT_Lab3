@@ -685,13 +685,6 @@ if ~isfile(osmFile)
         osmFile = osmAtRoot;
     end
 end
-if isfile(osmFile)
-    try
-        export_osm_3d(osmFile,lat0,lon0,plotDir);
-    catch ME
-        fprintf('3D-модель OSM не построена: %s\n',ME.message);
-    end
-end
 if isfile(osmFile) && ~isempty(which('txsite')) && ...
         ~isempty(which('siteviewer')) && ~isempty(which('propagationModel'))
     try
@@ -747,94 +740,6 @@ else
 end
 
 %% вспомогательные функции
-function export_osm_3d(osmFile,lat0,lon0,plotDir)
-% Высоты из OSM (height, building:levels), при отсутствии данных 9 м.
-doc = xmlread(osmFile);
-nodes = doc.getElementsByTagName('node');
-coords = containers.Map('KeyType','char','ValueType','any');
-for i = 0:nodes.getLength-1
-    node = nodes.item(i);
-    la = str2double(char(node.getAttribute('lat')));
-    lo = str2double(char(node.getAttribute('lon')));
-    coords(char(node.getAttribute('id'))) = ...
-        [(lo-lon0)*111320*cosd(lat0),(la-lat0)*111320];
-end
-ways = doc.getElementsByTagName('way');
-fig = figure('Name','3D OSM Zero KM','Visible','on');
-ax = axes(fig);
-hold(ax,'on');
-nBuildings = 0;
-maxHeight = 0;
-for i = 0:ways.getLength-1
-    way = ways.item(i);
-    tags = way.getElementsByTagName('tag');
-    building = false;
-    height = NaN;
-    levels = NaN;
-    for j = 0:tags.getLength-1
-        tag = tags.item(j);
-        key = char(tag.getAttribute('k'));
-        val = char(tag.getAttribute('v'));
-        if strcmp(key,'building')
-            building = ~strcmp(val,'no');
-        elseif strcmp(key,'height') || strcmp(key,'building:levels')
-            number = regexp(val,'\d+(\.\d+)?','match','once');
-            if ~isempty(number)
-                if strcmp(key,'height')
-                    height = str2double(number);
-                else
-                    levels = str2double(number);
-                end
-            end
-        end
-    end
-    if ~building, continue; end
-    refs = way.getElementsByTagName('nd');
-    points = zeros(refs.getLength,2);
-    count = 0;
-    for j = 0:refs.getLength-1
-        ref = char(refs.item(j).getAttribute('ref'));
-        if isKey(coords,ref)
-            count = count+1;
-            points(count,:) = coords(ref);
-        end
-    end
-    if count < 4, continue; end
-    points = points(1:count,:);
-    if all(points(1,:) == points(end,:)), points(end,:) = []; end
-    if size(points,1) < 3 || ~any(all(abs(points) <= 150,2))
-        continue;
-    end
-    if ~isfinite(height), height = 3*levels; end
-    if ~isfinite(height) || height <= 0, height = 9; end
-    height = min(height,100);
-    x = points(:,1)';
-    y = points(:,2)';
-    fill3(ax,x,y,height*ones(size(x)),[0.8 0.8 0.8]);
-    x = [x x(1)]; y = [y y(1)];
-    for j = 1:numel(x)-1
-        fill3(ax,[x(j) x(j+1) x(j+1) x(j)], ...
-            [y(j) y(j+1) y(j+1) y(j)], ...
-            [0 0 height height],[0.8 0.8 0.8]);
-    end
-    maxHeight = max(maxHeight,height);
-    nBuildings = nBuildings+1;
-end
-if nBuildings == 0
-    close(fig);
-    error('В OSM нет зданий в выбранном квартале.');
-end
-axis(ax,'equal');
-xlim(ax,[-150 150]); ylim(ax,[-150 150]);
-zlim(ax,[0 max(30,maxHeight)]);
-view(ax,35,30);
-xlabel(ax,'Восток, м'); ylabel(ax,'Север, м'); zlabel(ax,'Высота, м');
-title(ax,'3D-модель зданий OSM, Zero KM');
-drawnow;
-exportgraphics(fig,fullfile(plotDir,'grafik_7_osm_3d.png'),'Resolution',300);
-fprintf('3D-модель OSM: %d зданий, файл grafik_7_osm_3d.png\n',nBuildings);
-end
-
 function gap = dl_budget_gap(rate, L, imDL, hwUL)
 b = link_budget(L, 'DL', rate, L.nRB, imDL);
 gap = b.hw - hwUL;
