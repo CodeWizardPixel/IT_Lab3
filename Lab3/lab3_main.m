@@ -69,17 +69,42 @@ fprintf('Сбалансированная скорость DL на краю: %.1
 %% 2.3 Канальное моделирование (5G Toolbox / LTE Toolbox), методичка п. 2.3
 % NR:  openExample('5g/NewRadioPDSCHThroughputExample')
 %      openExample('5g/NewRadioPUSCHThroughputExample')
-% LTE: lteThroughputAnalyzer   (приложение, нисходящий канал; User defined - структура lteRMCDL)
+% LTE: lteThroughputAnalyzer
 %      openExample('lte/PDSCHThroughputConformanceExample')
 %      openExample('lte/PUSCHConformanceExample')
-% Впишите SNR, при котором пропускная способность равна 90 % максимальной:
-snrSimDL = [];   % дБ
-snrSimUL = [];   % дБ
-if ~isempty(snrSimDL) && ~isempty(snrSimUL)
-    fprintf('DL: SINR по Шеннону %.1f дБ, по моделированию %.1f дБ, бюджет %.1f дБ\n', ...
-            dl.sinr, snrSimDL, dl.hw + dl.sinr - snrSimDL);
-    fprintf('UL: SINR по Шеннону %.1f дБ, по моделированию %.1f дБ, бюджет %.1f дБ\n', ...
-            ul.sinr, snrSimUL, ul.hw + ul.sinr - snrSimUL);
+% Пороги SNR90 по графику 2.6 отчета роли C (не новый прогон моделирования).
+% TDL-C, 300 нс, 5 Гц, 10 кадров; DL: 217 RB, 4x4; UL: 70 RB, 1x8.
+snrSimDL = 1.00;       % PDSCH
+snrSimUL = -4.55;      % PUSCH, CP-OFDM
+snrSimUL_DFT = -4.10;  % PUSCH, DFT-s-OFDM
+
+if strcmpi(L.tech, 'NR') && strcmpi(L.duplex, 'TDD') && ...
+        L.nRB == 217 && L.scs == 30 && abs(L.fDL - 2.6) < 1e-6
+    snr90 = [snrSimDL snrSimUL snrSimUL_DFT];
+    sinrCalc = [dl.sinr ul.sinr ul.sinr];
+    hwCalc = [dl.hw ul.hw ul.hw];
+    hw90 = hwCalc + sinrCalc - snr90;
+
+    classes90 = morph_classes();
+    urban90 = classes90(2);
+    marginDL90 = margin_mix(L.fDL, V.pHL(2), urban90.sf, ...
+                           V.pEdge, urban90.indoor);
+    marginUL90 = margin_mix(L.fUL, V.pHL(2), urban90.sf, ...
+                           V.pEdge, urban90.indoor);
+    mapl90 = hw90 - [marginDL90 marginUL90 marginUL90];
+    radius90 = [cell_range(urban90, mapl90(1), L.fDL), ...
+                cell_range(urban90, mapl90(2), L.fUL), ...
+                cell_range(urban90, mapl90(3), L.fUL)];
+
+    channel90 = {'DL PDSCH', 'UL PUSCH CP-OFDM', ...
+                 'UL PUSCH DFT-s-OFDM'};
+    fprintf('Проверка 2.3 по порогам SNR90 из отчета:\n');
+    for k = 1:numel(snr90)
+        fprintf('%s: SNR90 %.2f дБ; бюджет %.2f дБ; МДП %.2f дБ; радиус UMa NLOS %.0f м\n', ...
+                channel90{k}, snr90(k), hw90(k), mapl90(k), radius90(k));
+    end
+else
+    fprintf('Пороги SNR90 роли C не применяются к текущей конфигурации слоя.\n');
 end
 
 %% 4. Радиус соты и плотность сайтов по классам
