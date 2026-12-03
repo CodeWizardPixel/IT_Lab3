@@ -541,12 +541,13 @@ if ~isempty(which('txsite')) && ~isempty(which('siteviewer')) && ...
             'PathLossExponent',alpha,'Sigma',1e-6);
         mapRange = max(hypot(gx(:),gy(:)));
         mapResolution = max(70,2*mapStep);
-        viewerCI = siteviewer('Basemap','openstreetmap','Terrain','none');
-        coverage(txsSector,pmCI,'Map',viewerCI, ...
+        viewerPower = siteviewer('Basemap','openstreetmap','Terrain','none');
+        coverage(txsSector,pmCI,'Map',viewerPower, ...
             'SignalStrengths',-120:10:-40, ...
             'ReceiverAntennaHeight',hUE, ...
             'MaxRange',mapRange,'Resolution',mapResolution);
-        sinr(txsSector,pmCI,'Map',viewerCI, ...
+        viewerSinr = siteviewer('Basemap','openstreetmap','Terrain','none');
+        sinr(txsSector,pmCI,'Map',viewerSinr, ...
             'ReceiverNoisePower',10*log10(noiseMw), ...
             'ReceiverAntennaHeight',hUE, ...
             'MaxRange',mapRange,'Resolution',mapResolution);
@@ -577,7 +578,7 @@ if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
         for site = 1:numel(txs)
             plL = pathloss(pmLR,rxs,txs(site),'Map','gmted2010');
             if iscell(plL)
-                plL = cellfun(@(v) min(v(:)),plL(:));
+                plL = cellfun(@(v) min([v(:); Inf]),plL(:));
             end
             plL = plL(:);
             d = hypot(gx(:)-xy(site,1),gy(:)-xy(site,2));
@@ -603,8 +604,8 @@ if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
             geoscatter(axLRpower,lats,lons,40,'k','^','filled');
             try, geobasemap(axLRpower,'streets'); catch, geobasemap(axLRpower,'none'); end
             geolimits(axLRpower,[min(lat) max(lat)],[min(lon) max(lon)]);
-clim(axLRpower,powerLimits);
-colorbar(axLRpower);
+            clim(axLRpower,powerLimits);
+            colorbar(axLRpower);
             axLRpower.Toolbar.Visible = 'off';
             title(axLRpower,'Мощность лучшего сектора DL, Лонгли-Райс, дБм/RB');
             drawnow;
@@ -618,8 +619,8 @@ colorbar(axLRpower);
             geoscatter(axLR,lats,lons,40,'k','^','filled');
             try, geobasemap(axLR,'streets'); catch, geobasemap(axLR,'none'); end
             geolimits(axLR,[min(lat) max(lat)],[min(lon) max(lon)]);
-clim(axLR,sinrLimits);
-colorbar(axLR);
+            clim(axLR,sinrLimits);
+            colorbar(axLR);
             axLR.Toolbar.Visible = 'off';
             title(axLR,'SINR DL, Лонгли-Райс, дБ');
             drawnow;
@@ -800,10 +801,6 @@ end
 function gap = dl_budget_gap(rate, L, imDL, hwUL)
 b = link_budget(L, 'DL', rate, L.nRB, imDL);
 gap = b.hw - hwUL;
-end
-
-function v = field(s, name)
-v = s.(name);
 end
 
 function cdfplot_(x)
