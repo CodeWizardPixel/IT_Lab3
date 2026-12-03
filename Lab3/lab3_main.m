@@ -361,6 +361,8 @@ fprintf('Итог A/B/C (2026): %s, прогноз 2031: %s\n', ...
 fprintf('Значения A/B: оценки по опорной SE LTE 2x2; нужны результаты ролей A и B.\n');
 
 %% 7.1 Карта SINR DL по собственной модели (график 6)
+% Штатные coverage/sinr на 183 секторах вычисляются только по запросу.
+runSiteViewerCoverage = false;
 % Покхара, центральный городской участок у Zero KM. Не координаты реальной БС.
 lat0 = 28.212840;
 lon0 = 83.975398;
@@ -522,7 +524,8 @@ fprintf('Разница UMa NLOS и close-in: макс. |P_rx| %.6g дБ, мак
 % Для количественного сравнения при 50 % используются карты ниже и в п. 7.1.
 lats = lat0+xy(:,2)/111320;
 lons = lon0+xy(:,1)/(111320*cosd(lat0));
-if ~isempty(which('txsite')) && ~isempty(which('siteviewer')) && ...
+if runSiteViewerCoverage && ~isempty(which('txsite')) && ...
+        ~isempty(which('siteviewer')) && ...
         ~isempty(which('phased.URA')) && ~isempty(which('coverage')) && ...
         ~isempty(which('sinr')) && ~isempty(which('propagationModel'))
     try
@@ -556,7 +559,11 @@ if ~isempty(which('txsite')) && ~isempty(which('siteviewer')) && ...
         fprintf('Site Viewer close-in недоступен: %s\n',ME.message);
     end
 else
-    fprintf('Site Viewer close-in пропущен: отсутствует необходимый пакет.\n');
+    if runSiteViewerCoverage
+        fprintf('Site Viewer close-in пропущен: отсутствует необходимый пакет.\n');
+    else
+        fprintf('Site Viewer close-in отключён: используются карты на единой сетке при 50%% нагрузке.\n');
+    end
 end
 
 %% 7.3 Карта по модели Лонгли-Райса с учетом рельефа
