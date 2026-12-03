@@ -597,17 +597,23 @@ if ~isempty(which('txsite')) && ~isempty(which('siteviewer')) && ...
                 mapRange = max(hypot(gx(:),gy(:)));
                 mapResolution = max(70,2*mapStep);
                 viewerP = siteviewer('Basemap','openstreetmap','Terrain','none');
-                coverage(txsSector,pmCI,'Map',viewerP, ...
+                pdNativeP = coverage(txsSector,pmCI,'Map',viewerP, ...
                     'SignalStrengths',-110:10:-50, ...
                     'ReceiverAntennaHeight',hUE, ...
                     'MaxRange',mapRange,'Resolution',mapResolution);
-                save_siteviewer_png(viewerP,fullfile(plotDir,'siteviewer_closein_power.png'));
+                plot(pdNativeP,'Map',viewerP,'Type','power','MarkerSize',5);
+                save_propagation_png(pdNativeP, ...
+                    fullfile(plotDir,'siteviewer_closein_power.png'), ...
+                    lats,lons,'Мощность DL, close-in, дБм');
                 viewerS = siteviewer('Basemap','openstreetmap','Terrain','none');
-                sinr(txsSector,pmCI,'Map',viewerS, ...
+                pdNativeS = sinr(txsSector,pmCI,'Map',viewerS, ...
                     'ReceiverNoisePower',10*log10(noiseMw), ...
                     'ReceiverAntennaHeight',hUE, ...
                     'MaxRange',mapRange,'Resolution',mapResolution);
-                save_siteviewer_png(viewerS,fullfile(plotDir,'siteviewer_closein_sinr.png'));
+                plot(pdNativeS,'Map',viewerS,'Type','sinr','MarkerSize',5);
+                save_propagation_png(pdNativeS, ...
+                    fullfile(plotDir,'siteviewer_closein_sinr.png'), ...
+                    lats,lons,'SINR DL, close-in, дБ');
                 nativeSiteViewer = true;
                 fprintf('Site Viewer: coverage и sinr по phased.URA (полная нагрузка помех).\n');
             catch ME
@@ -619,12 +625,16 @@ if ~isempty(which('txsite')) && ~isempty(which('siteviewer')) && ...
             viewerP = siteviewer('Basemap','openstreetmap','Terrain','none');
             pdPower = propagationData(lat,lon,'Power',powerMapCI);
             plot(pdPower,'Map',viewerP,'Type','power','MarkerSize',5);
-            save_siteviewer_png(viewerP,fullfile(plotDir,'siteviewer_closein_power.png'));
+            save_propagation_png(pdPower, ...
+                fullfile(plotDir,'siteviewer_closein_power.png'), ...
+                lats,lons,'Мощность DL, close-in, дБм');
             viewerS = siteviewer('Basemap','openstreetmap','Terrain','none');
             pdSINR = propagationData(lat,lon,'SINR',sinrMapCI);
             plot(pdSINR,'Map',viewerS,'Type','sinr','MarkerSize',5);
             show(txs,'Map',viewerS);
-            save_siteviewer_png(viewerS,fullfile(plotDir,'siteviewer_closein_sinr.png'));
+            save_propagation_png(pdSINR, ...
+                fullfile(plotDir,'siteviewer_closein_sinr.png'), ...
+                lats,lons,'SINR DL, close-in, дБ');
             fprintf('Site Viewer: мощность и SINR из секторной модели MATLAB.\n');
         end
     catch ME
@@ -704,17 +714,23 @@ if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
                 if nativeSiteViewer && exist('txsSector','var')
                     try
                         viewerLP = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
-                        coverage(txsSector,pmLR,'Map',viewerLP, ...
+                        pdNativeLP = coverage(txsSector,pmLR,'Map',viewerLP, ...
                             'SignalStrengths',-110:10:-50, ...
                             'ReceiverAntennaHeight',hUE, ...
                             'MaxRange',mapRange,'Resolution',mapResolution);
-                        save_siteviewer_png(viewerLP,fullfile(plotDir,'siteviewer_longley_rice_power.png'));
+                        plot(pdNativeLP,'Map',viewerLP,'Type','power','MarkerSize',5);
+                        save_propagation_png(pdNativeLP, ...
+                            fullfile(plotDir,'siteviewer_longley_rice_power.png'), ...
+                            lats,lons,'Мощность DL, Лонгли-Райс, дБм');
                         viewerLS = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
-                        sinr(txsSector,pmLR,'Map',viewerLS, ...
+                        pdNativeLS = sinr(txsSector,pmLR,'Map',viewerLS, ...
                             'ReceiverNoisePower',10*log10(noiseMw), ...
                             'ReceiverAntennaHeight',hUE, ...
                             'MaxRange',mapRange,'Resolution',mapResolution);
-                        save_siteviewer_png(viewerLS,fullfile(plotDir,'siteviewer_longley_rice_sinr.png'));
+                        plot(pdNativeLS,'Map',viewerLS,'Type','sinr','MarkerSize',5);
+                        save_propagation_png(pdNativeLS, ...
+                            fullfile(plotDir,'siteviewer_longley_rice_sinr.png'), ...
+                            lats,lons,'SINR DL, Лонгли-Райс, дБ');
                         nativeLR = true;
                     catch ME
                         fprintf('Site Viewer Longley-Rice coverage/sinr: %s\n',ME.message);
@@ -726,12 +742,16 @@ if ~isempty(which('txsite')) && ~isempty(which('propagationModel'))
                         pdLRPower = propagationData(lat(okLR),lon(okLR), ...
                             'Power',powerMapLR(okLR));
                         plot(pdLRPower,'Map',viewerLP,'Type','power','MarkerSize',5);
-                        save_siteviewer_png(viewerLP,fullfile(plotDir,'siteviewer_longley_rice_power.png'));
+                        save_propagation_png(pdLRPower, ...
+                            fullfile(plotDir,'siteviewer_longley_rice_power.png'), ...
+                            lats,lons,'Мощность DL, Лонгли-Райс, дБм');
                         viewerLS = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
                         pdLRSINR = propagationData(lat(okLR),lon(okLR), ...
                             'SINR',sinrLR(okLR));
                         plot(pdLRSINR,'Map',viewerLS,'Type','sinr','MarkerSize',5);
-                        save_siteviewer_png(viewerLS,fullfile(plotDir,'siteviewer_longley_rice_sinr.png'));
+                        save_propagation_png(pdLRSINR, ...
+                            fullfile(plotDir,'siteviewer_longley_rice_sinr.png'), ...
+                            lats,lons,'SINR DL, Лонгли-Райс, дБ');
                         fprintf('Site Viewer Longley-Rice: карты секторной модели MATLAB.\n');
                     catch ME
                         fprintf('Site Viewer Longley-Rice не выполнен: %s\n',ME.message);
@@ -814,38 +834,31 @@ else
 end
 
 %% вспомогательные функции
-function save_siteviewer_png(viewer,filename)
-% Site Viewer R2023a не поддерживает snapshot/exportgraphics.
-% Снимок видимой области экрана через встроенную Java (один монитор).
-if ~usejava('jvm') || ~usejava('awt')
-    fprintf('Снимок Site Viewer не сохранён: графическая Java недоступна.\n');
-    return;
-end
+function save_propagation_png(pd,filename,siteLat,siteLon,caption)
+% Экспорт значений propagationData, без захвата экрана Site Viewer.
 try
-    drawnow;
-    pause(2);
-    pos = round(double(viewer.Position));
-    screen = java.awt.Toolkit.getDefaultToolkit().getScreenSize();
-    screenW = double(screen.width);
-    screenH = double(screen.height);
-    left = pos(1);
-    top = screenH - pos(2) - pos(4);
-    if left < 0 || top < 0 || left+pos(3) > screenW || ...
-            top+pos(4) > screenH
-        fprintf('Снимок Site Viewer не сохранён: окно вне основного монитора.\n');
+    [v,lat,lon] = getDataVariable(pd);
+    valid = isfinite(v) & isfinite(lat) & isfinite(lon);
+    if ~any(valid)
+        fprintf('Карта не сохранена: нет конечных значений для %s\n',filename);
         return;
     end
-    rect = java.awt.Rectangle(int32(left),int32(top), ...
-                              int32(pos(3)),int32(pos(4)));
-    robot = java.awt.Robot;
-    img = robot.createScreenCapture(rect);
-    ok = javax.imageio.ImageIO.write(img,'png',java.io.File(char(filename)));
-    if ~ok
-        error('Java ImageIO не смогла записать PNG.');
-    end
-    fprintf('Снимок Site Viewer сохранён: %s\n',filename);
+    fig = figure('Name',caption,'Visible','on');
+    ax = geoaxes(fig);
+    try, geobasemap(ax,'streets'); catch, geobasemap(ax,'none'); end
+    geoscatter(ax,lat(valid),lon(valid),8,v(valid),'filled');
+    hold(ax,'on');
+    geoscatter(ax,siteLat(:),siteLon(:),40,'k','^','filled');
+    colorbar(ax);
+    ax.Toolbar.Visible = 'off';
+    title(ax,caption);
+    drawnow;
+    exportgraphics(fig,filename,'Resolution',300);
+    close(fig);
+    fprintf('Карта из propagationData сохранена: %s\n',filename);
 catch ME
-    fprintf('Снимок Site Viewer не сохранён: %s\n',ME.message);
+    if exist('fig','var') && isgraphics(fig), close(fig); end
+    fprintf('Карта из propagationData не сохранена: %s\n',ME.message);
 end
 end
 
