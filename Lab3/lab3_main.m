@@ -362,20 +362,26 @@ fprintf('Итог A/B/C (2026): %s, прогноз 2031: %s\n', ...
 fprintf('Слой A: SE DL = 3.48 из отчета; слой B: предварительная SE = 1.69, нужны результаты роли B.\n');
 
 %% 7.1 Карта SINR DL по собственной модели (график 6)
-% Штатные coverage/sinr на 183 секторах вычисляются только по запросу.
-runSiteViewerCoverage = false;
-% Покхара, центральный городской участок у Zero KM. Не координаты реальной БС.
+% Поэтапная проверка штатного Site Viewer.
+runSiteViewerCoverage = true;
+nativeOnlyTest = true;      % остановиться перед Longley-Rice и трассировкой OSM
+nativeSiteRings = 1;       % 1: 7 сайтов; 2: 19 сайтов; 3: 37 сайтов
+nativeShowCoverage = false; % сначала SINR, затем включить coverage
+nativeBasemap = 'darkwater'; % локальная подложка; затем можно 'openstreetmap'
+nativeMapRange = 450;      % дальность расчёта от каждого сектора, м
+nativeResolution = 150;    % разрешение штатной карты, м
+
+% Покхара, Zero KM: квадрат 2 x 2 км, площадь 4 км^2.
 lat0 = 28.212840;
 lon0 = 83.975398;
 isd = res.ISD(2);
 hBS = C(2).hBS;
-xy = hex_sites(isd,4);
-mapStep = 30;                             % шаг 20-50 м
-mapMargin = res.R(2);                     % радиус городской соты за крайними сайтами
-xBounds = [min(xy(:,1))-mapMargin, max(xy(:,1))+mapMargin];
-yBounds = [min(xy(:,2))-mapMargin, max(xy(:,2))+mapMargin];
-xMap = linspace(xBounds(1),xBounds(2),ceil(diff(xBounds)/mapStep)+1);
-yMap = linspace(yBounds(1),yBounds(2),ceil(diff(yBounds)/mapStep)+1);
+xy = hex_sites(isd,3);
+mapStep = 40;              % шаг 20-50 м по методичке
+xBounds = [-1000 1000];
+yBounds = [-1000 1000];
+xMap = xBounds(1):mapStep:xBounds(2);
+yMap = yBounds(1):mapStep:yBounds(2);
 [gx,gy] = meshgrid(xMap,yMap);
 fprintf('Площадь района %.2f км^2, шаг X %.1f м, Y %.1f м, сайтов %d\n', ...
     diff(xBounds)*diff(yBounds)/1e6,xMap(2)-xMap(1),yMap(2)-yMap(1),size(xy,1));
@@ -521,8 +527,8 @@ fprintf('График 7: %d сайтов, %d точек; медиана SINR %.2
 fprintf('Разница UMa NLOS и close-in: макс. |P_rx| %.6g дБ, макс. |SINR| %.6g дБ\n', ...
     max(abs(rx(:)-rxCI(:))), max(abs(sinrMap(:)-sinrMapCI(:))));
 
-% Штатный Site Viewer выполняет отдельную проверку при полной загрузке помех.
-% Для количественного сравнения при 50 % используются карты ниже и в п. 7.1.
+% Штатный sinr рассчитывает помехи от всех передатчиков, без нагрузки 50 %.
+% Для количественного сравнения при 50 % используются карты своей модели.
 lats = lat0+xy(:,2)/111320;
 lons = lon0+xy(:,1)/(111320*cosd(lat0));
 if runSiteViewerCoverage && ~isempty(which('txsite')) && ...
@@ -530,41 +536,57 @@ if runSiteViewerCoverage && ~isempty(which('txsite')) && ...
         ~isempty(which('phased.URA')) && ~isempty(which('coverage')) && ...
         ~isempty(which('sinr')) && ~isempty(which('propagationModel'))
     try
+        assert(ismember(nativeSiteRings,[1 2 3]), ...
+            'nativeSiteRings должен быть 1, 2 или 3.');
+        nativeXY = hex_sites(isd,nativeSiteRings);
+        nativeLats = lat0+nativeXY(:,2)/111320;
+        nativeLons = lon0+nativeXY(:,1)/(111320*cosd(lat0));
         lambda = 3e8/(L.fDL*1e9);
         antennaSector = phased.URA('Size',[8 8], ...
             'ElementSpacing',[lambda/2 lambda/2]);
-        nSites = numel(lats);
+        nSites = size(nativeXY,1);
         sectorAngles = [repmat([30 150 -90],1,nSites); ...
             -tilt*ones(1,3*nSites)];
-        txsSector = txsite('Latitude',repelem(lats(:)',3), ...
-            'Longitude',repelem(lons(:)',3),'AntennaHeight',hBS, ...
-            'Antenna',antennaSector,'AntennaAngle',sectorAngles, ...
+        txsSector = txsite('Latitude',repelem(nativeLats(:)',3), ...
+            'Longitude',repelem(nativeLons(:)',3), ...
+            'AntennaHeight',hBS,'Antenna',antennaSector, ...
+            'AntennaAngle',sectorAngles, ...
             'TransmitterFrequency',L.fDL*1e9, ...
             'TransmitterPower',10^((pRB-30)/10));
         pmCI = propagationModel('close-in','ReferenceDistance',d0, ...
             'PathLossExponent',alpha,'Sigma',1e-6);
-        mapRange = max(hypot(gx(:),gy(:)));
-        mapResolution = max(70,2*mapStep);
-        viewerPower = siteviewer('Basemap','openstreetmap','Terrain','none');
-        coverage(txsSector,pmCI,'Map',viewerPower, ...
-            'SignalStrengths',-120:10:-40, ...
-            'ReceiverAntennaHeight',hUE, ...
-            'MaxRange',mapRange,'Resolution',mapResolution);
-        viewerSinr = siteviewer('Basemap','openstreetmap','Terrain','none');
+        fprintf('Штатный Site Viewer: %d сайтов, %d секторов, шаг %.0f м, радиус %.0f м.\n', ...
+            nSites,numel(txsSector),nativeResolution,nativeMapRange);
+        viewerSinr = siteviewer('Basemap',nativeBasemap,'Terrain','none');
+        show(txsSector(1),'Map',viewerSinr);
+        fprintf('Запуск штатного sinr (помехи 100%%)...\n');
         sinr(txsSector,pmCI,'Map',viewerSinr, ...
             'ReceiverNoisePower',10*log10(noiseMw), ...
             'ReceiverAntennaHeight',hUE, ...
-            'MaxRange',mapRange,'Resolution',mapResolution);
-        fprintf('Site Viewer close-in: штатные coverage/sinr выполнены при 100%% помех.\n');
+            'MaxRange',nativeMapRange,'Resolution',nativeResolution);
+        fprintf('Штатный sinr рассчитан успешно.\n');
+        if nativeShowCoverage
+            viewerPower = siteviewer('Basemap',nativeBasemap,'Terrain','none');
+            show(txsSector(1),'Map',viewerPower);
+            fprintf('Запуск штатного coverage...\n');
+            coverage(txsSector,pmCI,'Map',viewerPower, ...
+                'SignalStrengths',-120:10:-40, ...
+                'ReceiverAntennaHeight',hUE, ...
+                'MaxRange',nativeMapRange,'Resolution',nativeResolution);
+            fprintf('Штатный coverage рассчитан успешно.\n');
+        end
     catch ME
-        fprintf('Site Viewer close-in недоступен: %s\n',ME.message);
+        fprintf('Site Viewer: %s\n',getReport(ME,'basic','hyperlinks','off'));
     end
+elseif ~runSiteViewerCoverage
+    fprintf('Штатное моделирование Site Viewer отключено.\n');
 else
-    if runSiteViewerCoverage
-        fprintf('Site Viewer close-in пропущен: отсутствует необходимый пакет.\n');
-    else
-        fprintf('Site Viewer close-in отключён: используются карты на единой сетке при 50%% нагрузке.\n');
-    end
+    fprintf('Site Viewer пропущен: отсутствует необходимый пакет MATLAB.\n');
+end
+
+if nativeOnlyTest
+    fprintf('Проверка Site Viewer завершена; Longley-Rice и трассировка OSM не запускались.\n');
+    return;
 end
 
 %% 7.3 Карта по модели Лонгли-Райса с учетом рельефа
