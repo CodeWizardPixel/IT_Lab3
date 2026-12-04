@@ -8,7 +8,22 @@ test_example                      % все строки должны быть OK
 %% 1. Паспорт слоя (заполните по спецификациям 3GPP, табл. «Источники параметров»)
 plotDir = fileparts(mfilename('fullpath'));
 if isempty(plotDir), plotDir = pwd; end
-[L, V] = pokhara_nr_parameters();
+L.tech     = 'NR';
+L.duplex   = 'TDD';
+L.fDL      = 2.600;
+L.fUL      = 2.600;
+L.bw       = 80;
+L.scs      = 30;
+L.nRB      = 217;
+L.pattern  = 'DDDSU';
+L.slotFormat = 32;
+L.nTx      = 64;
+L.nElem    = 128;
+L.pBS      = 44 + 10*log10(L.bw/20);   % AAU: TR 37.910; пассивная панель: 46 + 10lg(B/10)
+L.pUE = 23; L.nUErx = 4; L.nfBS = 5; L.nfUE = 7; L.lossBS = 3; L.lossUE = 1;   % nUErx: 2 для LTE, 4 для NR
+L.thrMaxDL = 7.4063; L.thrMaxUL = 5.5547;   % NR: TS 38.214, табл. 5.1.3.1-2 / 5.1.3.1-1; LTE: 4.4 / 2.0 (TR 36.942, табл. A.1)
+
+V = struct('rDL', 25e6, 'rUL', 1e6, 'pEdge', 0.90, 'etaDL', 0.50, 'etaUL', 0.40, 'pHL', [0.30 0.10]);   % из табл. вариантов
 
 [fdl, ful] = frame_fraction(L);
 fprintf('Доли кадра: DL %.3f, UL %.3f\n', fdl, ful);
@@ -345,8 +360,199 @@ fprintf('Итог A/B/C (2026): %s, прогноз 2031: %s\n', ...
         mat2str(sum(Ntotal,2)'),mat2str(sum(Ntotal5,2)'));
 fprintf('Слой A: SE DL = 3.48 из отчета; слой B: предварительная SE = 1.69, нужны результаты роли B.\n');
 
-%% 7. Покрытие 5G NR n41 в районе Бироута
-lab3_part7(L, V);
+%% 7.1 Карта SINR DL по собственной модели (график 6)
+% Покхара, Бироута: квадрат 2 x 2 км, площадь 4 км^2.
+lat0 = 28.19240;
+lon0 = 83.97174;
+isd = res.ISD(3);
+hBS = C(3).hBS;
+xy = hex_sites(isd,1);
+mapStep = 40;
+xBounds = [-1000 1000];
+yBounds = [-1000 1000];
+xMap = (xBounds(1)+mapStep/2):mapStep:(xBounds(2)-mapStep/2);
+yMap = (yBounds(1)+mapStep/2):mapStep:(yBounds(2)-mapStep/2);
+[gx,gy] = meshgrid(xMap,yMap);
+fprintf('Площадь района %.2f км^2, шаг X %.1f м, Y %.1f м, сайтов %d\n', ...
+    diff(xBounds)*diff(yBounds)/1e6,xMap(2)-xMap(1),yMap(2)-yMap(1),size(xy,1));
+tilt = atand((hBS-1.5)/(0.7*isd/sqrt(3)));
+rx = -inf(numel(gx),3*size(xy,1));
+ulMargin = zeros(size(rx));
+j = 0;
+pRB = L.pBS-10*log10(L.nRB);
+for site = 1:size(xy,1)
+    d = hypot(gx(:)-xy(site,1),gy(:)-xy(site,2));
+    az = atan2d(gy(:)-xy(site,2),gx(:)-xy(site,1));
+    th = atand((hBS-1.5)./max(d,10));
+    lossDL = path_loss(C(3),d,L.fDL);
+    lossUL = path_loss(C(3),d,L.fUL);
+    for azSector = [30 150 270]
+        j = j+1;
+        gain = sector_gain(mod(az-azSector+180,360)-180,th,tilt,0);
+        rx(:,j) = pRB+p.gInt+gain-lossDL;
+        ulMargin(:,j) = res.maplUL(3)+gain-lossUL;
+    end
+end
+[best,serving] = max(rx,[],2);
+rxMw = 10.^(rx/10);
+signalMw = 10.^(best/10);
+interferenceMw = V.etaDL*(sum(rxMw,2)-signalMw);
+noiseMw = 10^((-174+L.nfUE+10*log10(12*L.scs*1e3))/10);
+sinrMap = best+p.bf-10*log10(max(interferenceMw,0)+noiseMw);
+powerMap = best+p.bf;
+lat = lat0+gy(:)/111320;
+lon = lon0+gx(:)./(111320*cosd(lat0));
+powerLimits = [-125 -45];
+sinrLimits = [-5 25];
+
+fig6power = figure('Name','Мощность DL RMa','Visible','on');
+ax6power = geoaxes(fig6power);
+try, geobasemap(ax6power,'streets'); catch, geobasemap(ax6power,'none'); end
+geoscatter(ax6power,lat,lon,8,powerMap,'filled','MarkerFaceAlpha',0.55);
+hold(ax6power,'on');
+geoscatter(ax6power,lat0+xy(:,2)/111320, ...
+    lon0+xy(:,1)/(111320*cosd(lat0)),40,'k','^','filled');
+geolimits(ax6power,[min(lat) max(lat)],[min(lon) max(lon)]);
+clim(ax6power,powerLimits);
+colorbar(ax6power);
+ax6power.Toolbar.Visible = 'off';
+title(ax6power,'Мощность лучшего сектора DL, дБм/RB');
+drawnow;
+exportgraphics(fig6power,fullfile(plotDir,'grafik_6_power.png'),'Resolution',300);
+
+fig6 = figure('Name','График 6','Visible','on');
+map6 = geoaxes(fig6);
+try
+    geobasemap(map6,'streets');
+catch
+    geobasemap(map6,'none');
+end
+geoscatter(map6,lat,lon,8,sinrMap,'filled','MarkerFaceAlpha',0.55);
+hold(map6,'on');
+geoscatter(map6,lat0+xy(:,2)/111320, ...
+    lon0+xy(:,1)/(111320*cosd(lat0)),40,'k','^','filled');
+geolimits(map6,[min(lat) max(lat)],[min(lon) max(lon)]);
+clim(map6,sinrLimits);
+colorbar(map6);
+map6.Toolbar.Visible = 'off';
+title(map6,'SINR DL, дБ');
+drawnow;
+exportgraphics(fig6,fullfile(plotDir,'grafik_6.png'),'Resolution',300);
+dlOK = sinrMap >= dl.sinr;
+idx = sub2ind(size(ulMargin),(1:numel(best))',serving);
+bothOK = dlOK & (ulMargin(idx) >= 0);
+fprintf('Площадь с SINR выше порога: %.3f км^2 (%.1f %%), pкр = %.0f %%\n', ...
+    nnz(dlOK)*mapStep^2/1e6,100*mean(dlOK),100*V.pEdge);
+fprintf('Площадь с покрытием DL и UL: %.3f км^2. Радиус из части 4: %.0f м.\n', ...
+    nnz(bothOK)*mapStep^2/1e6,res.R(3));
+
+%% 7.2 Карта в Site Viewer по close-in (график 7)
+d1 = 100;
+d2 = 2000;
+hUE = 1.5;
+d3d1 = hypot(d1,hBS-hUE);
+d3d2 = hypot(d2,hBS-hUE);
+pl1 = pl_uma(d1,L.fDL,hBS,hUE);
+pl2 = pl_uma(d2,L.fDL,hBS,hUE);
+alpha = (pl2-pl1)/(10*log10(d3d2/d3d1));
+fspl1m = 20*log10(4*pi*L.fDL*1e9/3e8);
+d0 = 10^((pl1-fspl1m-10*alpha*log10(d3d1))/(20-10*alpha));
+fprintf('Модель close-in: alpha = %.4f, d0 = %.2f м\n',alpha,d0);
+
+azv = -180:180;
+elv = -90:90;
+[AZ,EL] = meshgrid(azv,elv);
+pat = sector_gain(AZ,-EL,tilt,0);
+ant = phased.CustomAntennaElement('AzimuthAngles',azv, ...
+    'ElevationAngles',elv,'MagnitudePattern',pat);
+lats = lat0+xy(:,2)/111320;
+lons = lon0+xy(:,1)/(111320*cosd(lat0));
+nSites = numel(lats);
+latv = repelem(lats(:)',3);
+lonv = repelem(lons(:)',3);
+angv = repmat([30 150 270],1,nSites);
+txs = txsite('Latitude',latv,'Longitude',lonv, ...
+    'AntennaHeight',hBS,'Antenna',ant,'AntennaAngle',angv, ...
+    'TransmitterFrequency',L.fDL*1e9, ...
+    'TransmitterPower',10^((L.pBS-30)/10));
+rxNoise = -174+L.nfUE+10*log10(L.nRB*12*L.scs*1e3);
+rxGain = 10*log10(L.nUErx/2);
+mapRange = ceil(hypot(xBounds(2),yBounds(2))+isd);
+
+pmCI = propagationModel('close-in','ReferenceDistance',d0, ...
+    'PathLossExponent',alpha,'Sigma',1e-6);
+viewerCIPower = siteviewer('Basemap','openstreetmap','Terrain','none');
+coverage(txs,pmCI,'Map',viewerCIPower, ...
+    'SignalStrengths',-120:10:-40,'ReceiverGain',rxGain, ...
+    'ReceiverAntennaHeight',hUE,'MaxRange',mapRange,'Resolution',mapStep);
+fprintf('Site Viewer close-in: coverage рассчитан.\n');
+
+viewerCISinr = siteviewer('Basemap','openstreetmap','Terrain','none');
+sinr(txs,pmCI,'Map',viewerCISinr, ...
+    'ReceiverNoisePower',rxNoise,'ReceiverGain',rxGain, ...
+    'ReceiverAntennaHeight',hUE,'MaxRange',mapRange,'Resolution',mapStep);
+fprintf('Site Viewer close-in: sinr рассчитан.\n');
+
+%% 7.3 Карты Site Viewer по Longley-Rice с рельефом
+pmLR = propagationModel('longley-rice');
+viewerLRPower = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
+coverage(txs,pmLR,'Map',viewerLRPower, ...
+    'SignalStrengths',-120:10:-40,'ReceiverGain',rxGain, ...
+    'ReceiverAntennaHeight',hUE,'MaxRange',mapRange,'Resolution',mapStep);
+fprintf('Site Viewer Longley-Rice: coverage рассчитан.\n');
+
+viewerLRSinr = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
+sinr(txs,pmLR,'Map',viewerLRSinr, ...
+    'ReceiverNoisePower',rxNoise,'ReceiverGain',rxGain, ...
+    'ReceiverAntennaHeight',hUE,'MaxRange',mapRange,'Resolution',mapStep);
+fprintf('Site Viewer Longley-Rice: sinr рассчитан.\n');
+
+%% 7.4 Трассировка лучей по зданиям OSM для роли C
+osmFile = fullfile(plotDir,'birauta_quarter.osm');
+rtViewer = siteviewer('Basemap','openstreetmap', ...
+    'Buildings',osmFile,'Terrain','none');
+pmRT = propagationModel('raytracing','MaxNumReflections',2);
+[xq,yq] = meshgrid(-120:20:120);
+offSite = hypot(xq,yq) > 0;
+xq = xq(offSite); yq = yq(offSite);
+latQ = lat0+yq(:)/111320;
+lonQ = lon0+xq(:)/(111320*cosd(lat0));
+rxQ = rxsite('Latitude',latQ','Longitude',lonQ', ...
+    'AntennaHeight',hUE);
+[~,siteQ] = min(hypot(xy(:,1),xy(:,2)));
+rtTx = txsite('Latitude',lats(siteQ), ...
+    'Longitude',lons(siteQ),'AntennaHeight',hBS, ...
+    'TransmitterFrequency',L.fDL*1e9);
+plRT = pathloss(pmRT,rxQ,rtTx,'Map',rtViewer);
+if iscell(plRT)
+    plRT = cellfun(@(v) min([v(:); Inf]),plRT(:));
+end
+plRT = plRT(:);
+dQ = hypot(xq(:)-xy(siteQ,1),yq(:)-xy(siteQ,2));
+plUMaQ = pl_uma(dQ,L.fDL,hBS,hUE);
+goodQ = isfinite(plRT);
+if any(goodQ)
+    plLRQ = pathloss(pmLR,rxQ,rtTx,'Map',viewerLRPower);
+    plLRQ = plLRQ(:);
+    fprintf('Медиана разности потерь трассировки и Longley-Rice: %.2f дБ\n', ...
+        median(plRT(goodQ)-plLRQ(goodQ),'omitnan'));
+    figRT = figure('Name','Трассировка лучей','Visible','on');
+    axRT = geoaxes(figRT);
+    geoscatter(axRT,latQ(goodQ),lonQ(goodQ),20, ...
+        plRT(goodQ)-plUMaQ(goodQ),'filled');
+    hold(axRT,'on');
+    geoscatter(axRT,rtTx.Latitude,rtTx.Longitude,80,'k','^','filled');
+    geobasemap(axRT,'streets');
+    colorbar(axRT);
+    axRT.Toolbar.Visible = 'off';
+    title(axRT,'Разность потерь: лучи минус UMa NLOS, дБ');
+    drawnow;
+    exportgraphics(figRT,fullfile(plotDir,'grafik_7_raytracing.png'),'Resolution',300);
+    fprintf('Трассировка OSM: %d из %d точек; медиана разности потерь %.2f дБ\n', ...
+        nnz(goodQ),numel(goodQ),median(plRT(goodQ)-plUMaQ(goodQ)));
+else
+    fprintf('Трассировка OSM: пути к выбранным точкам не найдены.\n');
+end
 
 %% 8. Сводный многослойный план Покхары
 % После секций 1, 2, 4, 5 и 6. Python 3 с NumPy и SciPy.
