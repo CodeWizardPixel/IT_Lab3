@@ -29,7 +29,7 @@ V = struct('rDL', 25e6, 'rUL', 1e6, 'pEdge', 0.90, 'etaDL', 0.50, 'etaUL', 0.40,
 fprintf('Доли кадра: DL %.3f, UL %.3f\n', fdl, ful);
 nLayers = min(L.nTx, L.nUErx);    % число слоев DL: не больше антенн станции и терминала
 if strcmp(L.tech, 'NR')
-    fprintf('Пик DL %.0f Мбит/с (%d слоя, 256QAM), пик UL %.1f Мбит/с\n', ...
+    fprintf('Пик DL %.2f Мбит/с (%d слоя, 256QAM), пик UL %.2f Мбит/с\n', ...
             peak_rate_nr(L.nRB, L.scs, nLayers, 8, fdl, 'DL'), nLayers, peak_rate_nr(L.nRB, L.scs, 1, 6, ful, 'UL'));
 else
     [pDL, pUL] = peak_rate_lte(L.nRB, nLayers, fdl, ful);
@@ -37,7 +37,9 @@ else
 end
 if strcmp(L.tech, 'NR') && exist('nrTBS', 'file') == 2      % проверка размера блока (5G Toolbox)
     tbs = nrTBS("256QAM", nLayers, L.nRB, 12*14 - 12, 948/1024);
-    fprintf('nrTBS: %d бит на слот -> %.0f Мбит/с при непрерывной передаче\n', tbs, tbs*2^log2(L.scs/15)*1e3/1e6);
+    rateTBS = tbs*(L.scs/15)/1e3;
+    fprintf('nrTBS DL: %d бит/слот; %.2f Мбит/с непрерывно; %.2f Мбит/с с долей DL.\n', ...
+            tbs, rateTBS, rateTBS*fdl);
 end
 
 %% 2. Бюджет канала связи
@@ -123,11 +125,19 @@ disp(res)
 % Проверка своей модели функцией nrPathLoss (5G Toolbox)
 if exist('nrPathLoss', 'file') == 2
     d = logspace(log10(50), log10(5000), 60);
-    cfg = nrPathLossConfig; cfg.Scenario = 'UMa';
-    bs = [0; 0; 30]; ue = [d; zeros(size(d)); 1.5*ones(size(d))];
-    plRef = nrPathLoss(cfg, L.fDL*1e9, false, bs, ue);
-    fig4 = figure('Name', 'График 4', 'Visible', 'on'); semilogx(d, pl_uma(d, L.fDL, 30, 1.5), d, plRef, '--');
-    legend('pl\_uma', 'nrPathLoss'); xlabel('d_{2D}, м'); ylabel('Потери, дБ'); grid on;
+    ue = [d; zeros(size(d)); 1.5*ones(size(d))];
+    cfgUMa = nrPathLossConfig('Scenario','UMa');
+    cfgRMa = nrPathLossConfig('Scenario','RMa','BuildingHeight',C(3).h,'StreetWidth',C(3).W);
+    plUMa = pl_uma(d,L.fDL,C(2).hBS,1.5);
+    plRMa = pl_rma(d,L.fDL,C(3).hBS,1.5,C(3).h,C(3).W);
+    refUMa = nrPathLoss(cfgUMa,L.fDL*1e9,false,[0; 0; C(2).hBS],ue);
+    refRMa = nrPathLoss(cfgRMa,L.fDL*1e9,false,[0; 0; C(3).hBS],ue);
+    fprintf('График 4: max |ΔPL| UMa NLOS = %.6f дБ; RMa NLOS = %.6f дБ.\n', ...
+            max(abs(plUMa(:)-refUMa(:))),max(abs(plRMa(:)-refRMa(:))));
+    fig4 = figure('Name', 'График 4', 'Visible', 'on');
+    semilogx(d,plUMa,d,refUMa,'--',d,plRMa,d,refRMa,'--');
+    legend('UMa: pl\_uma','UMa: nrPathLoss','RMa: pl\_rma','RMa: nrPathLoss','Location','best');
+    xlabel('d_{2D}, м'); ylabel('Потери, дБ'); grid on;
     drawnow;
     exportgraphics(fig4, fullfile(plotDir, 'grafik_4.png'), 'Resolution', 300);
 else
@@ -271,8 +281,7 @@ fprintf('Трафик DL: %.1f Мбит/с в 2026 г., %.1f Мбит/с в 2031
         sum(demandK), sum(demandK5));
 fprintf('Месячный трафик: %.2f -> %.2f ГБ за 5 лет\n', vMonth, vMonth5);
 
-% Два LTE-слоя варианта 9: для A используется SE из раздела 5 отчета,
-% для B до получения результатов исполнителя - оценка по табл. 10.
+% Два LTE-слоя варианта 9.
 LA = L;
 LA.tech = 'LTE'; LA.duplex = 'FDD';
 LA.fDL = 0.9425; LA.fUL = 0.8975; LA.bw = 10;
@@ -289,16 +298,12 @@ layerName = {'A LTE B8'; 'B LTE B7'; 'C NR n41'};
 rDLlayer = [3e6 6e6 V.rDL];
 rULlayer = [512e3 512e3 V.rUL];
 
-% LTE B8: SE = 3.48 из отчета; LTE B7: оценка 1.69 по табл. 10.
-% NR n41: результат моделирования в разделе 5.
-seDL = [3.48 1.69 meanSE];
-capDL = zeros(3,1);
+% Результаты раздела 5: SE слоя A, ёмкость сайта слоя Б, ёмкость соты слоя В.
+capA = 3.48*LA.nRB*12*LA.scs*1e-3*(1-overhead(LA.tech,'DL'));
+capDL = [capA; 110.41/3; capCell];
 Ncover = zeros(3,4);
 for j = 1:3
     Lj = layer{j};
-    [fd, ~] = frame_fraction(Lj);
-    capDL(j) = seDL(j)*Lj.nRB*12*Lj.scs*1e3*fd* ...
-               (1-overhead(Lj.tech,'DL'))/1e6;
     if j == 3
         Ncover(j,:) = ceil(areaKm2.*res.sitesPerKm2');
     else
@@ -358,7 +363,7 @@ fprintf('Число сайтов A/B/C по покрытию: %s\n',mat2str(sum(
 fprintf('Число сайтов A/B/C по емкости (2026): %s\n',mat2str(sum(Ncapacity,2)'));
 fprintf('Итог A/B/C (2026): %s, прогноз 2031: %s\n', ...
         mat2str(sum(Ntotal,2)'),mat2str(sum(Ntotal5,2)'));
-fprintf('Слой A: SE DL = 3.48 из отчета; слой B: предварительная SE = 1.69, нужны результаты роли B.\n');
+fprintf('Пропускная способность сайта DL A/B/C, Мбит/с: %.2f / %.2f / %.2f\n',3*capDL);
 
 %% 7.1 Карта SINR DL по собственной модели (график 6)
 % Покхара, Бироута: квадрат 2 x 2 км, площадь 4 км^2.
@@ -571,7 +576,13 @@ command = sprintf('%s "%s" --inputs "%s" --output "%s"', ...
     pythonCommand, fullfile(part8Dir, 'plan.py'), inputFile, resultsDir);
 [status, output] = system(command);
 fprintf('%s', output);
-assert(status == 0, 'Расчёт части 8 завершился ошибкой.');
+assert(status == 0, ['Расчёт части 8 завершился ошибкой. При отсутствии SciPy ' ...
+                     'установите его командой %s -m pip install scipy.'],pythonCommand);
+command = sprintf('%s "%s" --results "%s"', ...
+    pythonCommand, fullfile(part8Dir,'draw.py'), resultsDir);
+[status, output] = system(command);
+fprintf('%s', output);
+assert(status == 0,'Построение карты и диаграммы части 8 завершилось ошибкой.');
 
 %% вспомогательные функции
 function gap = dl_budget_gap(rate, L, imDL, hwUL)
