@@ -1,0 +1,9 @@
+{
+  "latitude": 28.1924,
+  "longitude": 83.97174,
+  "osm_cell": 811,
+  "terrain_class": 3,
+  "half_width_m": 1000,
+  "step_m": 40,
+  "receiver_height_m": 1.5
+}

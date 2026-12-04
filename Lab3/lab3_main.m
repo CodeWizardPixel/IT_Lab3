@@ -361,33 +361,39 @@ fprintf('Итог A/B/C (2026): %s, прогноз 2031: %s\n', ...
         mat2str(sum(Ntotal,2)'),mat2str(sum(Ntotal5,2)'));
 fprintf('Слой A: SE DL = 3.48 из отчета; слой B: предварительная SE = 1.69, нужны результаты роли B.\n');
 
-%% 7.1 Карта SINR DL по собственной модели (график 6)
-% Покхара, Zero KM: квадрат 2 x 2 км, площадь 4 км^2.
-lat0 = 28.212840;
-lon0 = 83.975398;
-isd = res.ISD(2);
-hBS = C(2).hBS;
+%% 7.1 Карты DL и UL для жилого района Бироута (график 6)
+district = jsondecode(fileread(fullfile(plotDir, 'birauta.json')));
+lat0 = district.latitude;
+lon0 = district.longitude;
+kMap = district.terrain_class;
+isd = res.ISD(kMap);
+hBS = C(kMap).hBS;
+hUE = district.receiver_height_m;
 xy = hex_sites(isd,1);
-mapStep = 40;
-xBounds = [-1000 1000];
-yBounds = [-1000 1000];
-xMap = xBounds(1):mapStep:xBounds(2);
-yMap = yBounds(1):mapStep:yBounds(2);
+mapStep = district.step_m;
+xBounds = [-1 1]*district.half_width_m;
+yBounds = xBounds;
+xMap = xBounds(1)+mapStep/2:mapStep:xBounds(2)-mapStep/2;
+yMap = xMap;
 [gx,gy] = meshgrid(xMap,yMap);
 fprintf('Площадь района %.2f км^2, шаг X %.1f м, Y %.1f м, сайтов %d\n', ...
     diff(xBounds)*diff(yBounds)/1e6,xMap(2)-xMap(1),yMap(2)-yMap(1),size(xy,1));
-tilt = atand((hBS-1.5)/(0.7*isd/sqrt(3)));
+tilt = atand((hBS-hUE)/(0.7*isd/sqrt(3)));
 rx = -inf(numel(gx),3*size(xy,1));
+ulMargin = rx;
 j = 0;
 pRB = L.pBS-10*log10(L.nRB);
 for site = 1:size(xy,1)
     d = hypot(gx(:)-xy(site,1),gy(:)-xy(site,2));
     az = atan2d(gy(:)-xy(site,2),gx(:)-xy(site,1));
-    th = atand((hBS-1.5)./max(d,10));
+    th = atand((hBS-hUE)./max(d,10));
+    plDL = path_loss(C(kMap),max(d,10),L.fDL);
+    plUL = path_loss(C(kMap),max(d,10),L.fUL);
     for azSector = [30 150 270]
         j = j+1;
-        rx(:,j) = pRB+sector_gain(mod(az-azSector+180,360)-180, ...
-            th,tilt,p.gInt)-pl_uma(d,L.fDL,hBS,1.5);
+        g = sector_gain(mod(az-azSector+180,360)-180,th,tilt,0);
+        rx(:,j) = pRB + p.gInt + g - plDL;
+        ulMargin(:,j) = res.maplUL(kMap) + g - plUL;
     end
 end
 [best,~] = max(rx,[],2);
@@ -397,12 +403,16 @@ interferenceMw = V.etaDL*(sum(rxMw,2)-signalMw);
 noiseMw = 10^((-174+L.nfUE+10*log10(12*L.scs*1e3))/10);
 sinrMap = best+p.bf-10*log10(max(interferenceMw,0)+noiseMw);
 powerMap = best+p.bf;
+dlOk = sinrMap >= dl.sinr;
+ulOk = ulMargin >= 0;
+both = any(ulOk & (rx == best),2) & dlOk;
+cellArea = mapStep^2/1e6;
 lat = lat0+gy(:)/111320;
 lon = lon0+gx(:)./(111320*cosd(lat0));
 powerLimits = [-125 -45];
 sinrLimits = [-5 25];
 
-fig6power = figure('Name','Мощность DL UMa','Visible','on');
+fig6power = figure('Name','Мощность DL, RMa NLOS','Visible','on');
 ax6power = geoaxes(fig6power);
 try, geobasemap(ax6power,'streets'); catch, geobasemap(ax6power,'none'); end
 geoscatter(ax6power,lat,lon,8,powerMap,'filled','MarkerFaceAlpha',0.55);
@@ -415,7 +425,7 @@ colorbar(ax6power);
 ax6power.Toolbar.Visible = 'off';
 title(ax6power,'Мощность лучшего сектора DL, дБм/RB');
 drawnow;
-exportgraphics(fig6power,fullfile(plotDir,'grafik_6_power.png'),'Resolution',300);
+exportgraphics(fig6power,fullfile(plotDir,'birauta_power.png'),'Resolution',300);
 
 fig6 = figure('Name','График 6','Visible','on');
 map6 = geoaxes(fig6);
@@ -434,14 +444,27 @@ colorbar(map6);
 map6.Toolbar.Visible = 'off';
 title(map6,'SINR DL, дБ');
 drawnow;
-exportgraphics(fig6,fullfile(plotDir,'grafik_6.png'),'Resolution',300);
-fprintf('График 6: %d сайтов, %d точек; SINR медиана %.2f дБ; выше порога %.1f %%\n', ...
-    size(xy,1),numel(sinrMap),median(sinrMap),100*mean(sinrMap>=dl.sinr));
+exportgraphics(fig6,fullfile(plotDir,'birauta_sinr.png'),'Resolution',300);
+
+figBoth = figure('Name','Двустороннее покрытие', 'Visible','on');
+axBoth = geoaxes(figBoth);
+try, geobasemap(axBoth,'streets'); catch, geobasemap(axBoth,'none'); end
+service = double(dlOk) + double(both);
+geoscatter(axBoth,lat,lon,8,service,'filled'); hold(axBoth,'on');
+geoscatter(axBoth,lat0+xy(:,2)/111320,lon0+xy(:,1)/(111320*cosd(lat0)),40,'k','^','filled');
+geolimits(axBoth,[min(lat) max(lat)],[min(lon) max(lon)]);
+colormap(axBoth,[.87 .85 .82; .43 .67 .78; .15 .47 .32]);
+clim(axBoth,[-.5 2.5]);
+cb = colorbar(axBoth);
+cb.Ticks = 0:2;
+cb.TickLabels = {'Вне связи','Только DL','DL и UL'};
+exportgraphics(figBoth,fullfile(plotDir,'birauta_service.png'),'Resolution',300);
+fprintf('DL: %.2f км^2 (%.1f %%); DL и UL на одном секторе: %.2f км^2 (%.1f %%)\n', ...
+    cellArea*nnz(dlOk),100*mean(dlOk),cellArea*nnz(both),100*mean(both));
 
 %% 7.2 Карта в Site Viewer по close-in (график 7)
 d1 = 100;
-d2 = 1000;
-hUE = 1.5;
+d2 = 2000;
 d3d1 = hypot(d1,hBS-hUE);
 d3d2 = hypot(d2,hBS-hUE);
 pl1 = pl_uma(d1,L.fDL,hBS,hUE);
@@ -469,6 +492,7 @@ txs = txsite('Latitude',latv,'Longitude',lonv, ...
     'TransmitterPower',10^((L.pBS-30)/10));
 rxNoise = -174+L.nfUE+10*log10(L.nRB*12*L.scs*1e3);
 rxGain = 10*log10(L.nUErx/2);
+mapRange = ceil((sqrt(2)*district.half_width_m+isd)/mapStep)*mapStep;
 close(fig6power);
 close(fig6);
 
@@ -477,13 +501,13 @@ pmCI = propagationModel('close-in','ReferenceDistance',d0, ...
 viewerCIPower = siteviewer('Basemap','openstreetmap','Terrain','none');
 coverage(txs,pmCI,'Map',viewerCIPower, ...
     'SignalStrengths',-120:10:-40,'ReceiverGain',rxGain, ...
-    'ReceiverAntennaHeight',hUE,'MaxRange',450,'Resolution',150);
+    'ReceiverAntennaHeight',hUE,'MaxRange',mapRange,'Resolution',mapStep);
 fprintf('Site Viewer close-in: coverage рассчитан.\n');
 
 viewerCISinr = siteviewer('Basemap','openstreetmap','Terrain','none');
 sinr(txs,pmCI,'Map',viewerCISinr, ...
     'ReceiverNoisePower',rxNoise,'ReceiverGain',rxGain, ...
-    'ReceiverAntennaHeight',hUE,'MaxRange',450,'Resolution',150);
+    'ReceiverAntennaHeight',hUE,'MaxRange',mapRange,'Resolution',mapStep);
 fprintf('Site Viewer close-in: sinr рассчитан.\n');
 
 %% 7.3 Карты Site Viewer по Longley-Rice с рельефом
@@ -491,21 +515,18 @@ pmLR = propagationModel('longley-rice');
 viewerLRPower = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
 coverage(txs,pmLR,'Map',viewerLRPower, ...
     'SignalStrengths',-120:10:-40,'ReceiverGain',rxGain, ...
-    'ReceiverAntennaHeight',hUE,'MaxRange',450,'Resolution',150);
+    'ReceiverAntennaHeight',hUE,'MaxRange',mapRange,'Resolution',mapStep);
 fprintf('Site Viewer Longley-Rice: coverage рассчитан.\n');
 
 viewerLRSinr = siteviewer('Basemap','openstreetmap','Terrain','gmted2010');
 sinr(txs,pmLR,'Map',viewerLRSinr, ...
     'ReceiverNoisePower',rxNoise,'ReceiverGain',rxGain, ...
-    'ReceiverAntennaHeight',hUE,'MaxRange',450,'Resolution',150);
+    'ReceiverAntennaHeight',hUE,'MaxRange',mapRange,'Resolution',mapStep);
 fprintf('Site Viewer Longley-Rice: sinr рассчитан.\n');
 
 %% 7.4 Трассировка лучей по зданиям OSM для роли C
-osmFile = fullfile(plotDir,'..','pokhara_quarter.osm');
-if ~isfile(osmFile)
-    osmFile = fullfile(plotDir,'pokhara_quarter.osm');
-end
-assert(isfile(osmFile),'Не найден pokhara_quarter.osm.');
+osmFile = fullfile(plotDir,'..','part7_birauta','birauta_quarter.osm');
+assert(isfile(osmFile),'Не найден birauta_quarter.osm.');
 rtViewer = siteviewer('Basemap','openstreetmap', ...
     'Buildings',osmFile,'Terrain','none');
 pmRT = propagationModel('raytracing','MaxNumReflections',2);
@@ -538,7 +559,7 @@ if any(goodQ)
     axRT.Toolbar.Visible = 'off';
     title(axRT,'Разность потерь: лучи минус UMa NLOS, дБ');
     drawnow;
-    exportgraphics(figRT,fullfile(plotDir,'grafik_7_raytracing.png'),'Resolution',300);
+    exportgraphics(figRT,fullfile(plotDir,'birauta_raytracing.png'),'Resolution',300);
     fprintf('Трассировка OSM: %d из %d точек; медиана разности потерь %.2f дБ\n', ...
         nnz(goodQ),numel(goodQ),median(plRT(goodQ)-plUMaQ(goodQ)));
 else
