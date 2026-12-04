@@ -148,27 +148,41 @@ def add_capacity(installed, coverage, capacity, demand):
     n41_reach = csr_matrix(coverage[2])
     served = serve_demand(installed, coverage, capacity, demand)
 
-    # B7 ставим на B8 там, где он может закрыть локальную нехватку.
+    # B7 добавляем на существующих B8, только если растёт обслуженный трафик.
+    rejected_b7 = np.zeros(installed.shape[1], dtype=bool)
     while True:
         remaining = b7_reach @ (demand - served)
-        eligible = installed[0] & ~installed[1] & (remaining <= capacity[1])
-        score = np.where(eligible, remaining, 0)
+        eligible = installed[0] & ~installed[1] & ~rejected_b7
+        score = np.where(eligible, np.minimum(remaining, capacity[1]), 0)
         if not score.any():
             break
-        installed[1, score.argmax()] = True
-        served = serve_demand(installed, coverage, capacity, demand)
+        index = int(np.argmax(score))
+        installed[1, index] = True
+        next_served = serve_demand(installed, coverage, capacity, demand)
+        if next_served.sum() <= served.sum():
+            installed[1, index] = False
+            rejected_b7[index] = True
+        else:
+            served = next_served
 
-    # n41 сначала размещаем на действующих площадках, затем на новых.
+    # n41: сперва действующие площадки; не оставляем бесполезные установки.
+    rejected_n41 = np.zeros(installed.shape[1], dtype=bool)
     while np.any(served < demand):
         score = np.minimum(n41_reach @ (demand - served), capacity[2])
-        score[installed[2]] = 0
+        score[installed[2] | rejected_n41] = 0
         existing = score * installed.any(axis=0)
         if existing.any():
             score = existing
         if not score.any():
             break
-        installed[2, score.argmax()] = True
-        served = serve_demand(installed, coverage, capacity, demand)
+        index = int(np.argmax(score))
+        installed[2, index] = True
+        next_served = serve_demand(installed, coverage, capacity, demand)
+        if next_served.sum() <= served.sum():
+            installed[2, index] = False
+            rejected_n41[index] = True
+        else:
+            served = next_served
 
     # Убираем новые установки, если спрос остаётся обслуженным без них.
     # Сначала проверяем n41 на отдельных площадках, затем совмещённые.
