@@ -152,7 +152,8 @@ def add_capacity(installed, coverage, capacity, demand):
     rejected_b7 = np.zeros(installed.shape[1], dtype=bool)
     while True:
         remaining = b7_reach @ (demand - served)
-        eligible = installed[0] & ~installed[1] & ~rejected_b7
+        eligible = (installed[0] & ~installed[1] & ~rejected_b7
+                    & (remaining <= capacity[1]))
         score = np.where(eligible, np.minimum(remaining, capacity[1]), 0)
         if not score.any():
             break
