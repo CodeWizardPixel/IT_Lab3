@@ -545,6 +545,25 @@ else
     fprintf('Трассировка OSM: пути к выбранным точкам не найдены.\n');
 end
 
+%% 8. Сводный многослойный план Покхары
+% После секций 1, 2, 4, 5 и 6. Python 3 с NumPy и SciPy.
+part8Dir = fullfile(plotDir, '..', 'part8');
+resultsDir = fullfile(part8Dir, 'results');
+if ~isfolder(resultsDir), mkdir(resultsDir); end
+traffic = struct('population', populationTotal, 'operator_subscribers', nNcell4G, ...
+                 'country_population', nNepalPop, 'monthly_gb', vMonth, ...
+                 'growth', growth, 'busy_share', kBusy, 'dl_share', kDL, ...
+                 'days', days, 'utilization', u);
+inputFile = fullfile(resultsDir, 'radio_inputs.json');
+part8_radio_inputs(inputFile, layer, rDLlayer, rULlayer, V, C, capDL, traffic);
+pythonCommand = 'python3';
+if ispc, pythonCommand = 'python'; end
+command = sprintf('%s "%s" --inputs "%s" --output "%s"', ...
+    pythonCommand, fullfile(part8Dir, 'plan.py'), inputFile, resultsDir);
+[status, output] = system(command);
+fprintf('%s', output);
+assert(status == 0, 'Расчёт части 8 завершился ошибкой.');
+
 %% вспомогательные функции
 function gap = dl_budget_gap(rate, L, imDL, hwUL)
 b = link_budget(L, 'DL', rate, L.nRB, imDL);
