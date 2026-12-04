@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import maximum_flow
+from scipy.spatial import cKDTree
 from scipy.spatial.distance import cdist
 
 
@@ -40,7 +41,31 @@ def load_grid(path, traffic):
     x = (lon - lon.mean()) * 111320 * np.cos(np.deg2rad(lat.mean()))
     y = (lat - lat.mean()) * 111320
     distance = cdist(np.column_stack((x, y)), np.column_stack((x, y)))
-    return lat, lon, cell_class, area, population, distance
+    xy = np.column_stack((x, y))
+    return lat, lon, cell_class, area, population, distance, xy
+
+
+def receiver_samples(xy, cell_class):
+    # Центр и четыре внутренние точки квадрата 500 x 500 м.
+    offsets = np.array(((0, 0), (-180, -180), (-180, 180),
+                        (180, -180), (180, 180)))
+    return (np.repeat(xy, len(offsets), axis=0) +
+            np.tile(offsets, (len(xy), 1)),
+            np.repeat(cell_class, len(offsets)))
+
+
+def sample_reach(xy, samples, sample_class, radii):
+    # Разреженная матрица: кандидат БС -> контрольная точка.
+    tree = cKDTree(xy)
+    rows, cols = [], []
+    for k in range(len(CLASSES)):
+        points = np.flatnonzero(sample_class == k)
+        neighbors = tree.query_ball_point(samples[points], float(radii[k]))
+        for point, sites in zip(points, neighbors):
+            rows.extend(sites)
+            cols.extend([int(point)] * len(sites))
+    return csr_matrix((np.ones(len(rows), dtype=bool), (rows, cols)),
+                      shape=(len(xy), len(samples)))
 
 
 def offered_traffic(population, traffic, years):
@@ -51,34 +76,45 @@ def offered_traffic(population, traffic, years):
     return np.rint(active * per_user / KB_PER_MB).astype(np.int64)
 
 
-def place_b8(coverage, radii, cell_class, area, population):
-    # Сначала по классовым квотам части 4, затем по оставшимся пробелам.
+def place_b8(reach, radii, cell_class, area, population):
+    # Покрываем не только центры квадратов, но и внутренние контрольные точки.
     area_by_class = np.bincount(cell_class, area, minlength=4)
     site_area = 9 * np.sqrt(3) / 8 * radii ** 2 / 1e6
     quotas = np.ceil(area_by_class / site_area).astype(int)
-    weights = area / area.sum() + population / population.sum()
-    reach = csr_matrix(coverage)
-    covered = np.zeros(len(area), dtype=bool)
+    weights = area / area.sum()
+    if population.sum():
+        weights = weights + population / population.sum()
+    weights = np.repeat(weights / 5, 5)
+    covered = np.zeros(reach.shape[1], dtype=bool)
     installed = np.zeros(len(area), dtype=bool)
 
     def add_site(eligible):
         score = reach @ (weights * ~covered)
-        i = int(np.argmax(np.where(eligible & ~installed, score, -1)))
+        score = np.where(eligible & ~installed, score, -1.0)
+        i = int(np.argmax(score))
+        if score[i] <= 0:
+            return False
         installed[i] = True
-        covered[:] |= coverage[i]
+        covered[reach.indices[reach.indptr[i]:reach.indptr[i+1]]] = True
+        return True
 
     for k, count in enumerate(quotas):
         eligible = cell_class == k
         for _ in range(min(count, int(eligible.sum()))):
-            add_site(eligible)
+            if not add_site(eligible):
+                break
 
     initial_count = int(installed.sum())
-    initial_area_pct = float(100 * area[covered].sum() / area.sum())
-    initial_population_pct = float(100 * population[covered].sum() / population.sum())
-    while not covered.all():
-        add_site(np.ones(len(area), dtype=bool))
-    return installed, initial_count, initial_area_pct, initial_population_pct
+    covered_by_cell = covered.reshape(-1, 5).mean(axis=1)
+    initial_area_pct = float(100 * np.dot(area, covered_by_cell) / area.sum())
+    initial_population_pct = float(
+        100 * np.dot(population, covered_by_cell) / population.sum()
+    ) if population.sum() else 0.0
 
+    while not covered.all():
+        if not add_site(np.ones(len(area), dtype=bool)):
+            raise ValueError("Есть контрольные точки, недостижимые ни с одной площадки.")
+    return installed, initial_count, initial_area_pct, initial_population_pct
 
 def serve_demand(installed, coverage, capacity, demand):
     # Максимальный поток: площадка слоя → достижимая ячейка → спрос.
@@ -149,15 +185,29 @@ def add_capacity(installed, coverage, capacity, demand):
     return installed, served
 
 
-def summarize(installed, coverage, capacity, nominal, demand, served, area, population, cell_class):
+def summarize(installed, coverage, capacity, nominal, demand, served, area,
+              population, cell_class, xy, samples, sample_class, radii):
     physical = installed.any(axis=0)
     reached = np.array([coverage[j, mask].any(axis=0)
                         for j, mask in enumerate(installed)])
     layer_counts = installed.sum(axis=1)
     by_layer = []
     for j, layer in enumerate(LAYERS):
+        if installed[j].any():
+            distances, _ = cKDTree(xy[installed[j]]).query(samples)
+            sample_covered = distances <= radii[j, sample_class]
+        else:
+            sample_covered = np.zeros(len(samples), dtype=bool)
+        fraction = sample_covered.reshape(-1, 5).mean(axis=1)
+        sampled_area_pct = float(100 * np.dot(area, fraction) / area.sum())
+        sampled_population_pct = (
+            float(100 * np.dot(population, fraction) / population.sum())
+            if population.sum() else 0.0
+        )
         by_layer.append({
-            "layer": layer, "installations": int(layer_counts[j]),
+            "layer": layer,
+            "sampled_area_pct": sampled_area_pct,
+            "sampled_population_pct": sampled_population_pct, "installations": int(layer_counts[j]),
             "sectors": int(3 * layer_counts[j]),
             "area_km2": float(area[reached[j]].sum()),
             "area_pct": float(100 * area[reached[j]].sum() / area.sum()),
@@ -185,7 +235,8 @@ def summarize(installed, coverage, capacity, nominal, demand, served, area, popu
 
 def calculate(inputs, grid_path):
     traffic = inputs["traffic"]
-    lat, lon, cell_class, area, population, distance = load_grid(grid_path, traffic)
+    lat, lon, cell_class, area, population, distance, xy = load_grid(grid_path, traffic)
+    samples, sample_class = receiver_samples(xy, cell_class)
     nominal = np.array(inputs["site_capacity_mbps"])
     capacity = np.floor(nominal * traffic["utilization"] * KB_PER_MB).astype(np.int64)
     demand = offered_traffic(population, traffic, 0)
@@ -194,14 +245,15 @@ def calculate(inputs, grid_path):
     for scenario in inputs["scenarios"]:
         radii = np.array(scenario["radius_m"])
         coverage = distance <= radii[:, None, cell_class]
+        reach = sample_reach(xy, samples, sample_class, radii[0])
         base, initial_b8, initial_area, initial_population = place_b8(
-            coverage[0], radii[0], cell_class, area, population
+            reach, radii[0], cell_class, area, population
         )
         installed = np.zeros((len(LAYERS), len(area)), dtype=bool)
         installed[0] = base
         plan, served = add_capacity(installed, coverage, capacity, demand)
         current = summarize(plan, coverage, capacity, nominal, demand, served,
-                            area, population, cell_class)
+                            area, population, cell_class, xy, samples, sample_class, radii)
         sensitivity.append({
             "case": scenario["name"], "physical_sites": current["physical_sites"],
             "b8_sites": int(base.sum()), "installations": current["installations"],
@@ -213,12 +265,13 @@ def calculate(inputs, grid_path):
             assert np.all(future | ~plan), "Установки базового года должны сохраниться."
             summary = {
                 "grid_area_km2": float(area.sum()), "grid_cells": len(area),
+                "sample_points": len(samples),
                 "initial_b8_sites": initial_b8, "initial_b8_area_pct": initial_area,
                 "initial_b8_population_pct": initial_population,
                 "site_capacity_mbps": nominal.tolist(),
                 "2026": current,
                 "2031": summarize(future, coverage, capacity, nominal, demand5, served5,
-                                  area, population, cell_class),
+                                  area, population, cell_class, xy, samples, sample_class, radii),
             }
     summary["sensitivity"] = sensitivity
     sites = []
